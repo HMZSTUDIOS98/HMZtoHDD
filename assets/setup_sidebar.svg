@@ -1,0 +1,43 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 328 628'>
+  <defs>
+    <linearGradient id='bg' x1='0%' y1='0%' x2='0%' y2='100%'>
+      <stop offset='0%' stop-color='#0b1120'/>
+      <stop offset='55%' stop-color='#172554'/>
+      <stop offset='100%' stop-color='#1e3a8a'/>
+    </linearGradient>
+    <linearGradient id='bar' x1='0%' y1='0%' x2='100%' y2='0%'>
+      <stop offset='0%' stop-color='#38bdf8'/>
+      <stop offset='50%' stop-color='#2563eb'/>
+      <stop offset='100%' stop-color='#60a5fa'/>
+    </linearGradient>
+  </defs>
+  <rect width='328' height='628' fill='url(#bg)'/>
+  <!-- Subtle grid lines -->
+  <path d='M0 120 H328 M0 240 H328 M0 360 H328 M0 480 H328' stroke='#3b82f6' stroke-opacity='0.12' stroke-width='1'/>
+  <path d='M82 0 V628 M164 0 V628 M246 0 V628' stroke='#3b82f6' stroke-opacity='0.12' stroke-width='1'/>
+  <!-- Top Windows 2000 / NT 5.0 inspired accent bar -->
+  <rect x='0' y='0' width='328' height='8' fill='url(#bar)'/>
+  <!-- Logo tile -->
+  <rect x='84' y='74' width='160' height='160' rx='34' fill='#1e40af' stroke='#60a5fa' stroke-width='3'/>
+  <g transform='translate(112, 98)'>
+    <rect x='0' y='0' width='32' height='32' rx='5' fill='#ffffff'/>
+    <rect x='38' y='0' width='32' height='32' rx='5' fill='#38bdf8'/>
+    <rect x='0' y='38' width='32' height='32' rx='5' fill='#38bdf8'/>
+    <rect x='38' y='38' width='32' height='32' rx='5' fill='#ffffff'/>
+  </g>
+  <rect x='108' y='182' width='112' height='32' rx='8' fill='#0f172a' stroke='#93c5fd' stroke-width='2'/>
+  <circle cx='126' cy='198' r='4.5' fill='#38bdf8'/>
+  <rect x='140' y='194' width='64' height='8' rx='4' fill='#38bdf8'/>
+  <!-- Title & NT 5.0.2195 Badge -->
+  <text x='164' y='282' text-anchor='middle' fill='#ffffff' font-family='Segoe UI, sans-serif' font-size='26' font-weight='700'>HMZtoWindows</text>
+  <rect x='64' y='302' width='200' height='32' rx='16' fill='#0f172a' stroke='#38bdf8' stroke-width='1.5'/>
+  <text x='164' y='323' text-anchor='middle' fill='#7dd3fc' font-family='Segoe UI, sans-serif' font-size='13' font-weight='700'>NT 5.0 • BUILD 2195 ALPHA</text>
+  <!-- Feature bullets -->
+  <text x='36' y='395' fill='#e2e8f0' font-family='Segoe UI, sans-serif' font-size='14' font-weight='600'>• Direkt HDD/SSD Kurulumu</text>
+  <text x='36' y='428' fill='#e2e8f0' font-family='Segoe UI, sans-serif' font-size='14' font-weight='600'>• ISO &amp; autounattend.xml</text>
+  <text x='36' y='461' fill='#e2e8f0' font-family='Segoe UI, sans-serif' font-size='14' font-weight='600'>• Offline Sürücü &amp; Registry</text>
+  <text x='36' y='494' fill='#e2e8f0' font-family='Segoe UI, sans-serif' font-size='14' font-weight='600'>• Sistem Diski Koruması</text>
+  <!-- Bottom bar -->
+  <rect x='0' y='586' width='328' height='42' fill='#090d16'/>
+  <text x='164' y='612' text-anchor='middle' fill='#94a3b8' font-family='Segoe UI, sans-serif' font-size='12'>Ücretsiz WinToHDD Alternatifi</text>
+</svg>

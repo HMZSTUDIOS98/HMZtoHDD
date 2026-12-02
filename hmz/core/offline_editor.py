@@ -1,0 +1,485 @@
+"""Offline Windows image/installation editor (drivers, Appx, registry tweaks)."""
+
+from __future__ import annotations
+
+import re
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from hmz.core.runner import run_command
+
+
+@dataclass
+class AppxPackageInfo:
+    """Represents a provisioned Appx package in an offline Windows image."""
+
+    display_name: str
+    package_name: str
+    version: str
+    recommend_remove: bool = False
+    recommendation_reason: str = "Paket tanınmadı; güvenlik için korunuyor."
+
+
+_KEEP_PACKAGE_MARKERS = (
+    "framework", "vclibs", "net.native", "ui.xaml", "windowsstore", "storepurchaseapp",
+    "appinstaller", "desktopappexperience", "shellexperience", "client.cbs",
+    "aad.brokerplugin", "sechealthui", "windowsdefender", "startmenuexperiencehost",
+)
+_OPTIONAL_APP_MARKERS = (
+    "microsoft.bingnews", "microsoft.bingweather", "microsoft.gethelp", "microsoft.getstarted",
+    "microsoft.microsoftsolitairecollection", "microsoft.windowsmaps", "microsoft.people",
+    "microsoft.zunemusic", "microsoft.zunevideo", "microsoft.yourphone", "microsoft.xboxapp",
+    "microsoft.xboxgamingoverlay", "microsoft.549981c3f5f10", "microsoft.windowsfeedbackhub",
+    "microsoft.todos", "microsoft.office.onenote",
+)
+
+
+def classify_appx_package(package: AppxPackageInfo) -> AppxPackageInfo:
+    """Only recommend removal for known optional consumer apps."""
+    identity = f"{package.package_name} {package.display_name}".casefold()
+    if any(marker in identity for marker in _KEEP_PACKAGE_MARKERS):
+        return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
+                               "Windows bileşeni veya çalışma zamanı bağımlılığı olarak korundu.")
+    if any(marker in identity for marker in _OPTIONAL_APP_MARKERS):
+        return AppxPackageInfo(package.display_name, package.package_name, package.version, True,
+                               "Tanınan isteğe bağlı tüketici uygulaması.")
+    return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
+                           "Paket tanınmadı; güvenlik için korunuyor.")
+
+
+def _image_argument(windows_drive: str) -> str:
+    raw = windows_drive.strip()
+    if re.fullmatch(r"[A-Za-z]:[\\/]*", raw):
+        return raw[:2] + "\\"
+    return str(Path(raw).resolve())
+
+
+def _validated_offline_windows_drive(windows_drive: str) -> str:
+    raw = windows_drive.strip().rstrip("\\/")
+    drive = raw[:2] if len(raw) >= 2 and raw[1] == ":" else raw
+    if not re.fullmatch(r"[A-Za-z]:", drive):
+        raise ValueError("Çevrimdışı Windows için sürücü harfi girin (ör. W:\\).")
+    drive = drive.upper()
+    root = Path(f"{drive}\\")
+    if not (root / "Windows" / "System32" / "config" / "SOFTWARE").is_file():
+        raise FileNotFoundError(f"{drive} üzerinde geçerli Windows bulunamadı.")
+    if os.environ.get("SystemDrive", "").upper() == drive:
+        raise ValueError("Çalışan Windows çevrimdışı hedef olamaz. İkincil Windows sürücüsü seçin.")
+    return drive
+
+
+def update_running_windows_online(*, on_output: Callable[[str], None] | None = None) -> None:
+    """Download and install software updates on the currently running Windows system."""
+    script = r'''
+$ErrorActionPreference = 'Stop'
+Write-Output '[WU] Çalışan Windows için çevrimiçi güncelleme taraması başlıyor.'
+$session = New-Object -ComObject Microsoft.Update.Session
+$searcher = $session.CreateUpdateSearcher()
+$found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+$updates = New-Object -ComObject Microsoft.Update.UpdateColl
+foreach ($update in $found.Updates) {
+  if (-not $update.EulaAccepted) { $update.AcceptEula() }
+  [void]$updates.Add($update)
+  Write-Output ('[WU] Bulundu: ' + $update.Title)
+}
+if ($updates.Count -eq 0) { Write-Output '[WU] Uygulanabilir güncelleme bulunamadı.'; exit 0 }
+Write-Output ('[WU] ' + $updates.Count + ' güncelleme indiriliyor...')
+$downloader = $session.CreateUpdateDownloader()
+$downloader.Updates = $updates
+$download = $downloader.Download()
+if ($download.ResultCode -notin 2,3) { throw ('İndirme başarısız. Windows Update kodu: ' + $download.ResultCode) }
+for ($i = 0; $i -lt $updates.Count; $i++) {
+  if (-not $updates.Item($i).IsDownloaded) { throw ('İndirilemedi: ' + $updates.Item($i).Title) }
+}
+Write-Output '[WU] İndirme bitti; güncellemeler kuruluyor.'
+$installer = $session.CreateUpdateInstaller()
+$installer.Updates = $updates
+$installer.AllowSourcePrompts = $false
+$result = $installer.Install()
+for ($i = 0; $i -lt $updates.Count; $i++) {
+  $itemResult = $result.GetUpdateResult($i)
+  Write-Output ('[WU] ' + $itemResult.ResultCode + ': ' + $updates.Item($i).Title)
+  if ($itemResult.ResultCode -notin 2,3) { throw ('Güncelleme kurulamadı: ' + $updates.Item($i).Title + ' (WUA kodu ' + $itemResult.ResultCode + ')') }
+}
+if ($result.ResultCode -notin 2,3) { throw ('Kurulum başarısız. Windows Update kodu: ' + $result.ResultCode) }
+Write-Output ('[WU] Bitti. Yeniden başlatma gerekiyor: ' + $result.RebootRequired)
+'''
+    result = run_powershell(script, on_output=on_output)
+    if result.returncode != 0:
+        raise RuntimeError(f"Çalışan Windows güncellenemedi:\n{result.stdout}")
+
+
+def add_offline_windows_update(windows_drive: str, package_path: str | Path, *,
+                               on_output: Callable[[str], None] | None = None) -> None:
+    drive = _validated_offline_windows_drive(windows_drive)
+    package = Path(package_path).resolve()
+    if not package.is_file() or package.suffix.lower() not in {".cab", ".msu"}:
+        raise ValueError("Güncelleme paketi .msu veya .cab olmalıdır.")
+    result = run_command(["dism", "/English", f"/Image:{drive}\\", "/Add-Package",
+                         f"/PackagePath:{package}", "/PreventPending"], on_output=on_output)
+    if result.returncode:
+        raise RuntimeError(f"Güncelleme eklenemedi:\n{result.stdout}")
+
+
+def add_offline_provisioned_appx(windows_drive: str, package_path: str | Path, *,
+                                 dependency_paths: list[str | Path] | None = None,
+                                 license_path: str | Path | None = None, skip_license: bool = False,
+                                 on_output: Callable[[str], None] | None = None) -> None:
+    drive = _validated_offline_windows_drive(windows_drive)
+    package = Path(package_path).resolve()
+    if not package.is_file() or package.suffix.lower() not in {".appx", ".appxbundle"}:
+        raise ValueError("Uygulama paketi .appx veya .appxbundle olmalıdır.")
+    dependencies = [Path(p).resolve() for p in (dependency_paths or [])]
+    if any(not p.is_file() or p.suffix.lower() != ".appx" for p in dependencies):
+        raise ValueError("Bağımlılıklar geçerli .appx dosyaları olmalıdır.")
+    license_file = Path(license_path).resolve() if license_path else None
+    if license_file and (not license_file.is_file() or license_file.suffix.lower() != ".xml"):
+        raise ValueError("Lisans dosyası .xml olmalıdır.")
+    if bool(license_file) == bool(skip_license):
+        raise ValueError("Lisans XML'i seçin veya lisanssız kurumsal paket için lisansı atlayın.")
+    args = ["dism", "/English", f"/Image:{drive}\\", "/Add-ProvisionedAppxPackage", f"/PackagePath:{package}"]
+    args.extend(f"/DependencyPackagePath:{p}" for p in dependencies)
+    args.append(f"/LicensePath:{license_file}" if license_file else "/SkipLicense")
+    result = run_command(args, on_output=on_output)
+    if result.returncode:
+        raise RuntimeError(f"Appx uygulaması eklenemedi:\n{result.stdout}")
+
+
+def inject_drivers(
+    windows_drive: str,
+    driver_folder: str | Path,
+    *,
+    recurse: bool = True,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    """Inject `.inf` drivers into an offline Windows installation via DISM."""
+    drive = windows_drive.rstrip("\\/").rstrip(":")
+    drv = str(Path(driver_folder).resolve())
+    cmd = [
+        "dism",
+        "/English",
+        f"/Image:{drive}:\\",
+        "/Add-Driver",
+        f"/Driver:{drv}",
+    ]
+    if recurse:
+        cmd.append("/Recurse")
+    if on_output:
+        on_output(f"[Driver] Sürücüler enjekte ediliyor: {drv} -> {drive}:\\")
+    res = run_command(cmd, on_output=on_output)
+    if res.returncode != 0:
+        raise RuntimeError(f"Sürücü enjeksiyonu başarısız:\n{res.stdout}")
+
+
+def list_provisioned_appx(windows_drive: str) -> list[AppxPackageInfo]:
+    """List provisioned Appx packages on an offline Windows drive."""
+    image = _image_argument(windows_drive)
+    res = run_command(
+        ["dism", "/English", f"/Image:{image}", "/Get-ProvisionedAppxPackages"]
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"Appx paketleri listelenemedi:\n{res.stdout}")
+
+    packages: list[AppxPackageInfo] = []
+    cur: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        s = line.strip()
+        if m := re.match(r"^DisplayName\s*:\s*(.+)$", s, re.IGNORECASE):
+            cur["display"] = m.group(1).strip()
+        elif m := re.match(r"^Version\s*:\s*(.+)$", s, re.IGNORECASE):
+            cur["version"] = m.group(1).strip()
+        elif m := re.match(r"^PackageName\s*:\s*(.+)$", s, re.IGNORECASE):
+            cur["pkg"] = m.group(1).strip()
+            packages.append(
+                classify_appx_package(AppxPackageInfo(
+                    display_name=cur.get("display", cur["pkg"]),
+                    package_name=cur["pkg"],
+                    version=cur.get("version", ""),
+                ))
+            )
+            cur = {}
+    return packages
+
+
+def remove_provisioned_appx(
+    windows_drive: str,
+    package_names: list[str],
+    *,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    """Remove selected provisioned Appx packages from an offline Windows drive."""
+    drive = _validated_offline_windows_drive(windows_drive)
+    packages = {p.package_name: p for p in list_provisioned_appx(windows_drive)}
+    blocked = [name for name in package_names if name not in packages or not packages[name].recommend_remove]
+    if blocked:
+        raise PermissionError("Korunması gereken veya tanınmayan paketler kaldırılamaz: " + ", ".join(blocked))
+    for pkg in package_names:
+        if on_output:
+            on_output(f"[Appx] Kaldırılıyor: {pkg}")
+        res = run_command(
+            [
+                "dism",
+                "/English",
+                f"/Image:{drive}:\\",
+                "/Remove-ProvisionedAppxPackage",
+                f"/PackageName:{pkg}",
+            ],
+            on_output=on_output,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"{pkg} kaldırılamadı:\n{res.stdout}")
+
+
+def scan_image_appx_packages(image_path: str | Path, index: int, *,
+                             on_output: Callable[[str], None] | None = None) -> list[AppxPackageInfo]:
+    """Mount a WIM or export/mount one ESD index read-only and inspect provisioned apps."""
+    source = Path(image_path).resolve()
+    if not source.is_file() or source.suffix.lower() not in {".wim", ".esd"}:
+        raise FileNotFoundError(f"WIM/ESD imajı bulunamadı: {source}")
+    if index < 1:
+        raise ValueError("İmaj indeksi bir veya daha büyük olmalıdır.")
+    with tempfile.TemporaryDirectory(prefix="hmztohdd-scan-") as temp_name:
+        temp = Path(temp_name)
+        mount_dir = temp / "mount"
+        mount_dir.mkdir()
+        mount_image = source
+        mount_index = index
+        if source.suffix.lower() == ".esd":
+            mount_image = temp / "scan.wim"
+            export = run_command([
+                "dism", "/English", "/Export-Image", f"/SourceImageFile:{source}",
+                f"/SourceIndex:{index}", f"/DestinationImageFile:{mount_image}",
+                "/DestinationName:HMZtoHDD Scan", "/Compress:max", "/CheckIntegrity",
+            ], on_output=on_output)
+            if export.returncode:
+                raise RuntimeError(f"ESD imajı tarama için hazırlanamadı:\n{export.stdout}")
+            mount_index = 1
+        mounted = run_command([
+            "dism", "/English", "/Mount-Image", f"/ImageFile:{mount_image}",
+            f"/Index:{mount_index}", f"/MountDir:{mount_dir}", "/ReadOnly",
+        ], on_output=on_output)
+        if mounted.returncode:
+            raise RuntimeError(f"Windows imajı tarama için bağlanamadı:\n{mounted.stdout}")
+        try:
+            return list_provisioned_appx(str(mount_dir))
+        finally:
+            unmount = run_command([
+                "dism", "/English", "/Unmount-Image", f"/MountDir:{mount_dir}", "/Discard",
+            ], on_output=on_output)
+            if unmount.returncode:
+                raise RuntimeError(f"Tarama imajı bağlantısı kapatılamadı:\n{unmount.stdout}")
+
+
+def _convert_esd_to_wim(esd_path: Path, *, on_output: Callable[[str], None] | None = None) -> Path:
+    """Export all ESD editions in order and verify the WIM before replacing the work copy."""
+    from hmz.core.iso_manager import get_wim_editions
+    editions = get_wim_editions(esd_path)
+    if not editions:
+        raise RuntimeError("ESD içinde Windows sürümü bulunamadı.")
+    destination = esd_path.with_name("install.hmz-working.wim")
+    destination.unlink(missing_ok=True)
+    for edition in editions:
+        if on_output:
+            on_output(f"[DISM] Sürüm WIM'e aktarılıyor: [{edition.index}] {edition.name}")
+        result = run_command([
+            "dism", "/English", "/Export-Image", f"/SourceImageFile:{esd_path}",
+            f"/SourceIndex:{edition.index}", f"/DestinationImageFile:{destination}",
+            f"/DestinationName:{edition.name}", "/Compress:max", "/CheckIntegrity",
+        ], on_output=on_output)
+        if result.returncode:
+            destination.unlink(missing_ok=True)
+            raise RuntimeError(f"ESD sürümü WIM'e aktarılamadı ({edition.name}):\n{result.stdout}")
+    converted = get_wim_editions(destination)
+    if [(e.index, e.name) for e in editions] != [(e.index, e.name) for e in converted]:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("Aktarılan Windows sürümleri kaynak ESD ile eşleşmiyor.")
+    wim_path = esd_path.with_suffix(".wim")
+    backup = esd_path.with_suffix(".esd.hmz-backup")
+    if wim_path.exists() or backup.exists():
+        destination.unlink(missing_ok=True)
+        raise FileExistsError("Çalışma klasöründe install.wim veya geçici ESD yedeği var.")
+    esd_path.replace(backup)
+    try:
+        destination.replace(wim_path)
+    except Exception:
+        backup.replace(esd_path)
+        raise
+    backup.unlink()
+    return wim_path
+
+
+def remove_appx_from_image(image_path: str | Path, index: int, package_names: list[str], *,
+                           on_output: Callable[[str], None] | None = None) -> Path:
+    """Remove selected known optional packages from a working Windows image."""
+    source = Path(image_path).resolve()
+    if not package_names:
+        return source
+    available = {p.package_name: p for p in scan_image_appx_packages(source, index, on_output=on_output)}
+    blocked = [name for name in package_names if name not in available or not available[name].recommend_remove]
+    if blocked:
+        raise PermissionError("ISO taramasında korunacak paketler kaldırılamaz: " + ", ".join(blocked))
+    working = _convert_esd_to_wim(source, on_output=on_output) if source.suffix.lower() == ".esd" else source
+    with tempfile.TemporaryDirectory(prefix="hmztohdd-edit-") as temp_name:
+        mount_dir = Path(temp_name) / "mount"
+        mount_dir.mkdir()
+        mount = run_command([
+            "dism", "/English", "/Mount-Image", f"/ImageFile:{working}",
+            f"/Index:{index}", f"/MountDir:{mount_dir}",
+        ], on_output=on_output)
+        if mount.returncode:
+            raise RuntimeError(f"Windows imajı düzenleme için bağlanamadı:\n{mount.stdout}")
+        committed = False
+        try:
+            current = {p.package_name: p for p in list_provisioned_appx(str(mount_dir))}
+            for name in package_names:
+                if name not in current or not current[name].recommend_remove:
+                    raise PermissionError(f"Paket kaldırma öncesi korumalı olarak belirlendi: {name}")
+                result = run_command([
+                    "dism", "/English", f"/Image:{mount_dir}", "/Remove-ProvisionedAppxPackage",
+                    f"/PackageName:{name}",
+                ], on_output=on_output)
+                if result.returncode:
+                    raise RuntimeError(f"{name} kaldırılamadı:\n{result.stdout}")
+            result = run_command([
+                "dism", "/English", "/Unmount-Image", f"/MountDir:{mount_dir}", "/Commit",
+            ], on_output=on_output)
+            if result.returncode:
+                raise RuntimeError(f"Düzenlenen imaj kaydedilemedi:\n{result.stdout}")
+            committed = True
+        finally:
+            if not committed:
+                run_command(["dism", "/English", "/Unmount-Image", f"/MountDir:{mount_dir}", "/Discard"])
+    return working
+
+
+def apply_offline_registry_tweaks(
+    windows_drive: str,
+    *,
+    bypass_win11: bool = False,
+    disable_telemetry: bool = False,
+    classic_context_menu: bool = False,
+    show_file_extensions: bool = False,
+    disable_bing_search: bool = False,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    """Mount offline registry hives, apply selected tweaks, and unload cleanly."""
+    drive = windows_drive.rstrip("\\/").rstrip(":")
+    sys_hive = Path(f"{drive}:\\Windows\\System32\\config\\SYSTEM")
+    sw_hive = Path(f"{drive}:\\Windows\\System32\\config\\SOFTWARE")
+    def_hive = Path(f"{drive}:\\Users\\Default\\NTUSER.DAT")
+
+    if not sys_hive.exists() or not sw_hive.exists():
+        raise FileNotFoundError(f"{drive}:\\ üzerinde geçerli bir Windows kurulumu bulunamadı.")
+
+    loaded: list[str] = []
+
+    def _reg(args: list[str]) -> None:
+        res = run_command(["reg", *args])
+        if res.returncode != 0:
+            raise RuntimeError(f"reg {' '.join(args)} hatası:\n{res.stdout}")
+
+    try:
+        if bypass_win11:
+            _reg(["load", "HKLM\\HMZ_SYS", str(sys_hive)])
+            loaded.append("HKLM\\HMZ_SYS")
+            for key in (
+                "BypassTPMCheck",
+                "BypassSecureBootCheck",
+                "BypassRAMCheck",
+                "BypassCPUCheck",
+                "BypassStorageCheck",
+            ):
+                _reg(
+                    [
+                        "add",
+                        "HKLM\\HMZ_SYS\\Setup\\LabConfig",
+                        "/v",
+                        key,
+                        "/t",
+                        "REG_DWORD",
+                        "/d",
+                        "1",
+                        "/f",
+                    ]
+                )
+            if on_output:
+                on_output("[Reg] Windows 11 donanım kontrolleri devre dışı bırakıldı.")
+
+        if disable_telemetry:
+            _reg(["load", "HKLM\\HMZ_SW", str(sw_hive)])
+            loaded.append("HKLM\\HMZ_SW")
+            _reg(
+                [
+                    "add",
+                    "HKLM\\HMZ_SW\\Policies\\Microsoft\\Windows\\DataCollection",
+                    "/v",
+                    "AllowTelemetry",
+                    "/t",
+                    "REG_DWORD",
+                    "/d",
+                    "0",
+                    "/f",
+                ]
+            )
+            if on_output:
+                on_output("[Reg] Telemetri kapatıldı (AllowTelemetry=0).")
+
+        if (classic_context_menu or show_file_extensions or disable_bing_search) and def_hive.exists():
+            _reg(["load", "HKU\\HMZ_DEF", str(def_hive)])
+            loaded.append("HKU\\HMZ_DEF")
+
+            if classic_context_menu:
+                _reg(
+                    [
+                        "add",
+                        r"HKU\HMZ_DEF\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32",
+                        "/ve",
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        "",
+                        "/f",
+                    ]
+                )
+                if on_output:
+                    on_output("[Reg] Klasik Windows 10 sağ tık menüsü etkinleştirildi.")
+
+            if show_file_extensions:
+                _reg(
+                    [
+                        "add",
+                        r"HKU\HMZ_DEF\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                        "/v",
+                        "HideFileExt",
+                        "/t",
+                        "REG_DWORD",
+                        "/d",
+                        "0",
+                        "/f",
+                    ]
+                )
+                if on_output:
+                    on_output("[Reg] Dosya uzantılarını gösterme açıldı.")
+
+            if disable_bing_search:
+                _reg(
+                    [
+                        "add",
+                        r"HKU\HMZ_DEF\Software\Policies\Microsoft\Windows\Explorer",
+                        "/v",
+                        "DisableSearchBoxSuggestions",
+                        "/t",
+                        "REG_DWORD",
+                        "/d",
+                        "1",
+                        "/f",
+                    ]
+                )
+                if on_output:
+                    on_output("[Reg] Başlat menüsü Bing araması kapatıldı.")
+    finally:
+        for hive_mount in reversed(loaded):
+            run_command(["reg", "unload", hive_mount])

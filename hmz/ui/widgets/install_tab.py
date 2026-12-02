@@ -1,0 +1,281 @@
+"""WinToHDD-style direct HDD/SSD installation tab."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from hmz.core.disk_manager import DiskInfo, list_disks
+from hmz.core.installer import InstallOptions, install_windows
+from hmz.core.iso_manager import WimEdition, dismount_iso, find_install_image, get_wim_editions, mount_iso
+from hmz.core.unattend import UnattendConfig
+from hmz.ui.assets import load_icon, make_banner_label
+from hmz.ui.widgets.log_console import LogConsole, WorkerThread
+
+
+class InstallTab(QWidget):
+    """Tab for installing Windows directly from ISO/WIM/ESD to an HDD/SSD."""
+
+    def __init__(self, console: LogConsole, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.console = console
+        self._disks: list[DiskInfo] = []
+        self._editions: list[WimEdition] = []
+        self._worker: WorkerThread | None = None
+        self._cancel_event = threading.Event()
+
+        root = QVBoxLayout(self)
+        root.setSpacing(12)
+        root.addWidget(make_banner_label("banners/install_banner.png"))
+
+        src_group = QGroupBox("1. Windows Kaynağı (ISO / WIM / ESD)")
+        src_form = QFormLayout(src_group)
+
+        src_row = QHBoxLayout()
+        self.source_edit = QLineEdit()
+        self.source_edit.setPlaceholderText("Windows .iso, install.wim veya install.esd seçin...")
+        self.browse_btn = QPushButton("Gözat")
+        self.inspect_btn = QPushButton("Sürümleri Oku")
+        src_row.addWidget(self.source_edit, 1)
+        src_row.addWidget(self.browse_btn)
+        src_row.addWidget(self.inspect_btn)
+        src_form.addRow("Kaynak Dosya:", src_row)
+
+        self.edition_combo = QComboBox()
+        src_form.addRow("Windows Sürümü:", self.edition_combo)
+        root.addWidget(src_group)
+
+        disk_group = QGroupBox("2. Hedef Disk ve Bölümleme")
+        disk_form = QFormLayout(disk_group)
+
+        disk_row = QHBoxLayout()
+        self.disk_combo = QComboBox()
+        self.refresh_disks_btn = QPushButton(load_icon("icons/disk_drive.png"), "Diskleri Yenile")
+        disk_row.addWidget(self.disk_combo, 1)
+        disk_row.addWidget(self.refresh_disks_btn)
+        disk_form.addRow("Hedef Disk:", disk_row)
+
+        self.boot_combo = QComboBox()
+        self.boot_combo.addItems(["UEFI (GPT)", "Legacy (MBR)"])
+        disk_form.addRow("Önyükleme Modu:", self.boot_combo)
+
+        self.wipe_checkbox = QCheckBox("Hedef diski temizle ve otomatik bölümle (Önerilen)")
+        self.wipe_checkbox.setChecked(True)
+        disk_form.addRow("", self.wipe_checkbox)
+
+        part_row = QHBoxLayout()
+        self.win_letter_edit = QLineEdit()
+        self.win_letter_edit.setPlaceholderText("Örn: W")
+        self.win_letter_edit.setMaxLength(2)
+        self.efi_letter_edit = QLineEdit()
+        self.efi_letter_edit.setPlaceholderText("Örn: S")
+        self.efi_letter_edit.setMaxLength(2)
+        part_row.addWidget(QLabel("Windows Harfi:"))
+        part_row.addWidget(self.win_letter_edit)
+        part_row.addWidget(QLabel("EFI/Boot Harfi:"))
+        part_row.addWidget(self.efi_letter_edit)
+        self.existing_part_widget = QWidget()
+        self.existing_part_widget.setLayout(part_row)
+        self.existing_part_widget.setVisible(False)
+        disk_form.addRow("Mevcut Bölümler:", self.existing_part_widget)
+
+        root.addWidget(disk_group)
+
+        opt_group = QGroupBox("3. Kurulum Seçenekleri")
+        opt_layout = QVBoxLayout(opt_group)
+        self.unattend_chk = QCheckBox(
+            "Katılımsız kurulum (autounattend.xml) ekle: TPM/SecureBoot/RAM + MSA bypass"
+        )
+        self.unattend_chk.setChecked(True)
+        opt_layout.addWidget(self.unattend_chk)
+        root.addWidget(opt_group)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.cancel_btn = QPushButton("İptal Et")
+        self.cancel_btn.setEnabled(False)
+        self.install_btn = QPushButton(load_icon("icons/nav_install.png"), "Kurulumu Başlat")
+        self.install_btn.setObjectName("PrimaryButton")
+        btn_row.addWidget(self.cancel_btn)
+        btn_row.addWidget(self.install_btn)
+        root.addLayout(btn_row)
+        root.addStretch(1)
+
+        self.browse_btn.clicked.connect(self._browse_source)
+        self.inspect_btn.clicked.connect(self._inspect_source)
+        self.refresh_disks_btn.clicked.connect(self.refresh_disks)
+        self.wipe_checkbox.toggled.connect(
+            lambda checked: self.existing_part_widget.setVisible(not checked)
+        )
+        self.install_btn.clicked.connect(self._start_install)
+        self.cancel_btn.clicked.connect(self._cancel_install)
+
+    def refresh_disks(self) -> None:
+        self.refresh_disks_btn.setEnabled(False)
+        self.console.set_progress(0, "Diskler taranıyor...")
+
+        worker = WorkerThread(list_disks)
+        worker.finished_ok.connect(self._on_disks_loaded)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.refresh_disks_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _on_disks_loaded(self, disks: list[DiskInfo]) -> None:
+        self._disks = disks
+        self.disk_combo.clear()
+        for d in disks:
+            self.disk_combo.addItem(d.display_label)
+        self.console.set_progress(0, f"{len(disks)} disk bulundu.")
+
+    def _browse_source(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Windows Kaynağı Seç",
+            "",
+            "Windows İmajları (*.iso *.wim *.esd);;Tüm Dosyalar (*.*)",
+        )
+        if path:
+            self.source_edit.setText(path)
+            self._inspect_source()
+
+    def _inspect_source(self) -> None:
+        src_text = self.source_edit.text().strip()
+        if not src_text:
+            return
+        src = Path(src_text)
+        if not src.exists():
+            QMessageBox.warning(self, "Hata", f"Dosya bulunamadı:\n{src}")
+            return
+
+        self.inspect_btn.setEnabled(False)
+        self.console.set_progress(0, "Windows sürümleri okunuyor...")
+
+        def _scan() -> list[WimEdition]:
+            if src.suffix.lower() == ".iso":
+                iso_root = mount_iso(src)
+                try:
+                    wim = find_install_image(iso_root)
+                    if wim is None:
+                        raise FileNotFoundError("ISO içinde install.wim veya install.esd bulunamadı.")
+                    return get_wim_editions(wim)
+                finally:
+                    dismount_iso(src)
+            return get_wim_editions(src)
+
+        worker = WorkerThread(_scan)
+        worker.finished_ok.connect(self._on_editions_loaded)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.inspect_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _on_editions_loaded(self, editions: list[WimEdition]) -> None:
+        self._editions = editions
+        self.edition_combo.clear()
+        for ed in editions:
+            self.edition_combo.addItem(ed.display_label)
+        self.console.set_progress(0, f"{len(editions)} Windows sürümü bulundu.")
+
+    def _start_install(self) -> None:
+        src_text = self.source_edit.text().strip()
+        if not src_text or not Path(src_text).exists():
+            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen geçerli bir ISO/WIM/ESD dosyası seçin.")
+            return
+        if not self._editions or self.edition_combo.currentIndex() < 0:
+            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen önce Windows sürümünü okuyup seçin.")
+            return
+        if not self._disks or self.disk_combo.currentIndex() < 0:
+            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen bir hedef disk seçin.")
+            return
+
+        disk = self._disks[self.disk_combo.currentIndex()]
+        edition = self._editions[self.edition_combo.currentIndex()]
+        wipe = self.wipe_checkbox.isChecked()
+
+        if wipe and (disk.is_system or disk.is_boot):
+            QMessageBox.critical(
+                self,
+                "Sistem Diski Koruması",
+                f"Disk {disk.number} aktif sistem/boot diskidir! Güvenlik nedeniyle silinemez.",
+            )
+            return
+
+        warn_msg = (
+            f"Hedef: {disk.display_label}\n"
+            f"Sürüm: {edition.name}\n\n"
+            + (
+                "DİKKAT: Seçilen disk tamamen SİLİNECEK ve yeniden bölümlendirilecektir!"
+                if wipe
+                else "Seçilen mevcut bölüme Windows kurulacaktır."
+            )
+            + "\nDevam etmek istiyor musunuz?"
+        )
+        if QMessageBox.question(self, "Kurulum Onayı", warn_msg) != QMessageBox.StandardButton.Yes:
+            return
+
+        boot_mode = "UEFI" if "UEFI" in self.boot_combo.currentText() else "LEGACY"
+        opts = InstallOptions(
+            source_path=Path(src_text),
+            edition_index=edition.index,
+            target_disk=disk,
+            boot_mode=boot_mode,
+            wipe_disk=wipe,
+            existing_windows_letter=self.win_letter_edit.text().strip() or None,
+            existing_efi_letter=self.efi_letter_edit.text().strip() or None,
+            unattend=UnattendConfig() if self.unattend_chk.isChecked() else None,
+        )
+
+        self._cancel_event.clear()
+        self.install_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(True)
+        self.console.set_progress(0, "Kurulum başlatılıyor...")
+
+        def _run() -> None:
+            install_windows(
+                opts,
+                on_output=worker.log_line.emit,
+                on_progress=lambda p: worker.progress.emit(p),
+                cancel_event=self._cancel_event,
+            )
+
+        worker = WorkerThread(_run)
+        worker.log_line.connect(self.console.append_log)
+        worker.progress.connect(lambda p: self.console.set_progress(p, f"Kuruluyor... %{p:.1f}"))
+        worker.finished_ok.connect(self._on_install_done)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(self._on_install_cleanup)
+        self._worker = worker
+        worker.start()
+
+    def _cancel_install(self) -> None:
+        self._cancel_event.set()
+        self.console.append_log("[!] İptal isteği gönderildi...")
+
+    def _on_install_done(self, _: object) -> None:
+        self.console.set_progress(100, "Kurulum tamamlandı!")
+        QMessageBox.information(self, "Başarılı", "Windows kurulumu başarıyla tamamlandı!")
+
+    def _on_install_cleanup(self) -> None:
+        self.install_btn.setEnabled(True)
+        self.cancel_btn.setEnabled(False)
+
+    def _on_error(self, msg: str) -> None:
+        self.console.append_log(f"[HATA] {msg}")
+        self.console.set_progress(0, "Hata oluştu")
+        QMessageBox.critical(self, "Hata", msg)

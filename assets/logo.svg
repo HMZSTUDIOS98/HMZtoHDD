@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded App Tile -->
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#bgGrad)"/>
+  <rect x="20" y="20" width="216" height="216" rx="44" fill="none" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="3"/>
+
+  <!-- Windows 4-pane stylized mark (top-left/center) -->
+  <g transform="translate(52, 48)">
+    <rect x="0" y="0" width="44" height="44" rx="6" fill="#ffffff" fill-opacity="0.95"/>
+    <rect x="52" y="0" width="44" height="44" rx="6" fill="url(#accentGrad)"/>
+    <rect x="0" y="52" width="44" height="44" rx="6" fill="url(#accentGrad)"/>
+    <rect x="52" y="52" width="44" height="44" rx="6" fill="#ffffff" fill-opacity="0.95"/>
+  </g>
+
+  <!-- HDD / SSD Drive base (bottom) -->
+  <g transform="translate(48, 160)">
+    <rect x="0" y="0" width="160" height="52" rx="12" fill="#0f172a" fill-opacity="0.88" stroke="#93c5fd" stroke-width="3"/>
+    <circle cx="28" cy="26" r="7" fill="#38bdf8"/>
+    <rect x="50" y="21" width="76" height="10" rx="5" fill="#334155"/>
+    <rect x="50" y="21" width="48" height="10" rx="5" fill="#38bdf8"/>
+  </g>
+
+  <!-- Deployment Arrow (ISO -> Drive) -->
+  <path d="M180 72 L180 132 L162 114 M180 132 L198 114" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

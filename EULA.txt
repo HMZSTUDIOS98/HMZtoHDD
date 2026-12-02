@@ -1,0 +1,28 @@
+HMZtoHDD (NT 5.0 • Build 2195 Alpha)
+KULLANICI SÖZLEŞMESİ, HAKLAR VE SORUMLULUK REDDİ (EULA)
+====================================================================
+
+1. NELER YAPABİLİRSİNİZ? (GNU GPL v3.0)
+HMZtoHDD ücretsiz ve açık kaynaklı bir yazılımdır (LICENSE: GNU GPL v3.0).
+- Kişisel, eğitim veya kurumsal ortamlarda ücretsiz olarak kullanabilirsiniz.
+- Kaynak kodunu inceleyebilir, değiştirebilir ve geliştirebilirsiniz.
+- Değiştirdiğiniz veya dağıttığınız sürümleri de aynı GNU GPL v3.0 lisansı
+  altında açık kaynak olarak paylaşmanız şarttır; kapalı kaynaklı/ücretli
+  ürüne dönüştürülemez.
+
+2. DİSK İŞLEMLERİ VE VERİ SORUMLULUĞU
+- Bu yazılım disk bölümleme (DiskPart), imaj uygulama (DISM), önyükleme
+  kaydı yazma (BCDBoot) ve offline kayıt defteri (Registry) düzenleme gibi
+  doğrudan donanım/sistem düzeyinde işlemler yapar.
+- Aktif sistem diski silme koruması mevcuttur; ancak yanlış hedef disk veya
+  bölüm seçiminden doğabilecek veri kayıplarından kullanıcı sorumludur.
+- İşlem öncesinde önemli verilerinizi yedeklemeniz şiddetle önerilir.
+
+3. WINDOWS İMAJLARI VE LİSANSLAR
+- HMZtoHDD herhangi bir Windows ISO dosyası veya ürün anahtarı içermez.
+- Kullandığınız Windows ISO/WIM/ESD imajlarının ve ürün lisanslarının
+  yasal sorumluluğu kullanıcıya aittir.
+
+4. GARANTİ REDDİ ("OLDUĞU GİBİ")
+- Bu Alpha sürümü herhangi bir açık veya zımni garanti olmaksızın
+  "OLDUĞU GİBİ" (AS IS) sunulmaktadır.

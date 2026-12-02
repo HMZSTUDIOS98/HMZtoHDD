@@ -1,0 +1,441 @@
+"""Offline Windows editor tab (drivers, registry tweaks, Appx bloatware cleaner)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from hmz.core.offline_editor import (
+    AppxPackageInfo,
+    add_offline_provisioned_appx,
+    add_offline_windows_update,
+    apply_offline_registry_tweaks,
+    inject_drivers,
+    list_provisioned_appx,
+    remove_provisioned_appx,
+    update_running_windows_online,
+)
+from hmz.ui.assets import load_icon, make_banner_label
+from hmz.ui.widgets.log_console import LogConsole, WorkerThread
+
+
+class OfflineTab(QWidget):
+    """Tab for modifying an offline Windows installation on a mounted drive."""
+
+    def __init__(self, console: LogConsole, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.console = console
+        self._worker: WorkerThread | None = None
+
+        root = QVBoxLayout(self)
+        root.setSpacing(12)
+        root.addWidget(make_banner_label("banners/offline_banner.png"))
+
+        drv_group = QGroupBox("1. Hedef Offline Windows Sürücüsü")
+        drv_form = QFormLayout(drv_group)
+        drv_row = QHBoxLayout()
+        self.drive_edit = QLineEdit()
+        self.drive_edit.setPlaceholderText("Örn: W:\\ veya D:\\")
+        self.browse_drive_btn = QPushButton("Klasör/Sürücü Seç")
+        drv_row.addWidget(self.drive_edit, 1)
+        drv_row.addWidget(self.browse_drive_btn)
+        drv_form.addRow("Windows Sürücüsü:", drv_row)
+        root.addWidget(drv_group)
+
+        inf_group = QGroupBox("2. Sürücü (Driver) Enjeksiyonu")
+        inf_row = QHBoxLayout(inf_group)
+        self.driver_edit = QLineEdit()
+        self.driver_edit.setPlaceholderText(".inf sürücü klasörü...")
+        self.driver_browse_btn = QPushButton("Klasör Seç")
+        self.inject_btn = QPushButton(load_icon("icons/driver_chip.png"), "Sürücüleri Ekle")
+        inf_row.addWidget(self.driver_edit, 1)
+        inf_row.addWidget(self.driver_browse_btn)
+        inf_row.addWidget(self.inject_btn)
+        root.addWidget(inf_group)
+
+        reg_group = QGroupBox("3. Offline Registry İnce Ayarları")
+        reg_layout = QVBoxLayout(reg_group)
+        self.chk_win11 = QCheckBox("Windows 11 donanım kontrollerini kaldır (TPM/RAM/SecureBoot)")
+        self.chk_telemetry = QCheckBox("Telemetriyi kapat (AllowTelemetry = 0)")
+        self.chk_classic_menu = QCheckBox("Klasik Windows 10 sağ tık menüsü")
+        self.chk_extensions = QCheckBox("Dosya uzantılarını göster")
+        self.chk_bing = QCheckBox("Başlat menüsü Bing web aramasını kapat")
+        for chk in (
+            self.chk_win11,
+            self.chk_telemetry,
+            self.chk_classic_menu,
+            self.chk_extensions,
+            self.chk_bing,
+        ):
+            reg_layout.addWidget(chk)
+
+        self.apply_reg_btn = QPushButton(load_icon("icons/nav_offline.png"), "Registry Ayarlarını Uygula")
+        self.apply_reg_btn.setObjectName("PrimaryButton")
+        reg_layout.addWidget(self.apply_reg_btn)
+        root.addWidget(reg_group)
+
+        appx_group = QGroupBox("4. Windows Paket Analizi ve Temizliği")
+        appx_layout = QVBoxLayout(appx_group)
+        appx_btns = QHBoxLayout()
+        self.scan_appx_btn = QPushButton("Windows'i Tara")
+        self.select_recommended_btn = QPushButton("Kaldırma Önerilerini Seç")
+        self.clear_appx_btn = QPushButton("Seçimi Temizle")
+        self.remove_appx_btn = QPushButton(load_icon("icons/broom_clean.png"), "Seçilenleri Kaldır")
+        appx_btns.addWidget(self.scan_appx_btn)
+        appx_btns.addWidget(self.select_recommended_btn)
+        appx_btns.addWidget(self.clear_appx_btn)
+        appx_btns.addWidget(self.remove_appx_btn)
+        appx_btns.addStretch(1)
+        appx_layout.addLayout(appx_btns)
+
+        self.appx_list = QListWidget()
+        self.appx_list.setMinimumHeight(120)
+        appx_layout.addWidget(self.appx_list)
+        self.appx_summary = QLabel("Tanınan isteğe bağlı uygulamalar önerilir; bilinmeyen ve sistem paketleri korunur.")
+        self.appx_summary.setWordWrap(True)
+        appx_layout.addWidget(self.appx_summary)
+        root.addWidget(appx_group)
+
+        update_group = QGroupBox("5. Kurulu Windows'u İnternetten Güncelle")
+        update_layout = QVBoxLayout(update_group)
+        update_note = QLabel(
+            "Bu işlem, uygulamanın şu anda çalıştığı Windows'u Windows Update Agent üzerinden tarar, "
+            "güncellemeleri indirir ve kurar. HDD'deki hedef Windows'ta çalıştırmak için HMZtoHDD'yi o Windows'ta açın."
+        )
+        update_note.setWordWrap(True)
+        update_layout.addWidget(update_note)
+        self.online_update_btn = QPushButton("Bu Windows'ta Güncellemeleri Tara, İndir ve Kur")
+        self.online_update_btn.setObjectName("PrimaryButton")
+        update_layout.addWidget(self.online_update_btn)
+        root.addWidget(update_group)
+
+        package_group = QGroupBox("6. Çevrimdışı Windows'a Güncelleme Paketi Ekle")
+        package_form = QFormLayout(package_group)
+        update_row = QHBoxLayout()
+        self.update_package_edit = QLineEdit()
+        self.update_package_edit.setPlaceholderText("Windows güncellemesi (.msu / .cab)")
+        self.update_package_browse_btn = QPushButton("Paket Seç")
+        self.add_update_btn = QPushButton("Güncellemeyi Ekle")
+        update_row.addWidget(self.update_package_edit, 1)
+        update_row.addWidget(self.update_package_browse_btn)
+        update_row.addWidget(self.add_update_btn)
+        package_form.addRow("Güncelleme:", update_row)
+
+        app_row = QHBoxLayout()
+        self.app_package_edit = QLineEdit()
+        self.app_package_edit.setPlaceholderText(".appx veya .appxbundle dosyası")
+        self.app_package_browse_btn = QPushButton("Uygulama Seç")
+        app_row.addWidget(self.app_package_edit, 1)
+        app_row.addWidget(self.app_package_browse_btn)
+        package_form.addRow("Uygulama:", app_row)
+        dependency_row = QHBoxLayout()
+        self.app_dependencies_edit = QLineEdit()
+        self.app_dependencies_edit.setReadOnly(True)
+        self.app_dependencies_edit.setPlaceholderText("İsteğe bağlı .appx bağımlılıkları")
+        self.app_dependencies_btn = QPushButton("Bağımlılık Seç")
+        dependency_row.addWidget(self.app_dependencies_edit, 1)
+        dependency_row.addWidget(self.app_dependencies_btn)
+        package_form.addRow("Bağımlılıklar:", dependency_row)
+        self._app_dependency_paths: list[str] = []
+        license_row = QHBoxLayout()
+        self.app_license_edit = QLineEdit()
+        self.app_license_edit.setPlaceholderText("Uygulama lisansı (.xml)")
+        self.app_license_browse_btn = QPushButton("Lisans Seç")
+        license_row.addWidget(self.app_license_edit, 1)
+        license_row.addWidget(self.app_license_browse_btn)
+        package_form.addRow("Lisans:", license_row)
+        self.skip_license_chk = QCheckBox("Lisans gerektirmeyen kurumsal (LOB) paket; lisansı atla")
+        package_form.addRow("", self.skip_license_chk)
+        self.add_app_btn = QPushButton("Uygulamayı Yeni Kullanıcılar İçin Ekle")
+        package_form.addRow("", self.add_app_btn)
+        package_note = QLabel(
+            "Çevrimdışı güncellemede paket hedef sürüm/mimariyle uyumlu olmalıdır. Appx uygulamaları yeni "
+            "kullanıcılar için hazırlanır; mevcut profillere klasik EXE kurulumu yapılmaz."
+        )
+        package_note.setWordWrap(True)
+        package_form.addRow("", package_note)
+        root.addWidget(package_group)
+
+        self.browse_drive_btn.clicked.connect(self._pick_drive)
+        self.driver_browse_btn.clicked.connect(self._pick_driver_dir)
+        self.inject_btn.clicked.connect(self._run_inject)
+        self.apply_reg_btn.clicked.connect(self._run_reg_tweaks)
+        self.scan_appx_btn.clicked.connect(self._scan_appx)
+        self.remove_appx_btn.clicked.connect(self._remove_appx)
+        self.select_recommended_btn.clicked.connect(self._select_recommended)
+        self.clear_appx_btn.clicked.connect(self._clear_selection)
+        self.online_update_btn.clicked.connect(self._run_online_update)
+        self.update_package_browse_btn.clicked.connect(self._pick_update_package)
+        self.add_update_btn.clicked.connect(self._add_update_package)
+        self.app_package_browse_btn.clicked.connect(self._pick_app_package)
+        self.app_dependencies_btn.clicked.connect(self._pick_dependencies)
+        self.app_license_browse_btn.clicked.connect(self._pick_license)
+        self.add_app_btn.clicked.connect(self._add_app_package)
+
+    def _pick_drive(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Windows Sürücüsü Seç")
+        if path:
+            self.drive_edit.setText(path)
+
+    def _pick_driver_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Sürücü Klasörü Seç")
+        if path:
+            self.driver_edit.setText(path)
+
+    def _run_online_update(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Windows Update",
+            "HMZtoHDD'nin şu anda çalıştığı Windows, Windows Update üzerinden taranıp güncellenecek. "
+            "Seçili çevrimdışı sürücü hedef alınmaz. Güncellemeler yeniden başlatma isteyebilir. Devam edilsin mi?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.online_update_btn.setEnabled(False)
+        self.console.set_progress(10, "Windows Update çevrimiçi taraması başlıyor...")
+
+        def _task() -> None:
+            update_running_windows_online(on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done("Çalışan Windows için Windows Update tamamlandı."))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.online_update_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _pick_update_package(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Çevrimdışı Windows Güncellemesi Seç", "", "Windows Paketleri (*.msu *.cab)"
+        )
+        if path:
+            self.update_package_edit.setText(path)
+
+    def _add_update_package(self) -> None:
+        drive = self._get_drive()
+        package = self.update_package_edit.text().strip()
+        if not drive or not package:
+            QMessageBox.warning(self, "Eksik Bilgi", "Çevrimdışı Windows sürücüsü ve güncelleme paketi seçin.")
+            return
+        if QMessageBox.question(
+            self, "Güncelleme Paketini Uygula",
+            f"{Path(package).name} paketi {drive} çevrimdışı Windows'una uygulanacak. "
+            "Paket hedef sürüm ve mimariyle uyumlu olmalıdır. Devam edilsin mi?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.add_update_btn.setEnabled(False)
+        self.console.set_progress(15, "Güncelleme paketi uygulanıyor...")
+
+        def _task() -> None:
+            add_offline_windows_update(drive, package, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done("Çevrimdışı güncelleme paketi eklendi."))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.add_update_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _pick_app_package(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Çevrimdışı Appx Paketi Seç", "", "Appx Paketleri (*.appx *.appxbundle)"
+        )
+        if path:
+            self.app_package_edit.setText(path)
+
+    def _pick_dependencies(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Appx Bağımlılıklarını Seç", "", "Appx Bağımlılıkları (*.appx)"
+        )
+        if paths:
+            self._app_dependency_paths = paths
+            self.app_dependencies_edit.setText(f"{len(paths)} bağımlılık seçildi")
+
+    def _pick_license(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Appx Lisansını Seç", "", "Lisans XML (*.xml)")
+        if path:
+            self.app_license_edit.setText(path)
+            self.skip_license_chk.setChecked(False)
+
+    def _add_app_package(self) -> None:
+        drive = self._get_drive()
+        package = self.app_package_edit.text().strip()
+        license_file = self.app_license_edit.text().strip() or None
+        if not drive or not package:
+            QMessageBox.warning(self, "Eksik Bilgi", "Çevrimdışı Windows sürücüsü ve Appx paketi seçin.")
+            return
+        if QMessageBox.question(
+            self, "Uygulamayı Çevrimdışı Windows'a Ekle",
+            f"{Path(package).name} {drive} Windows'unda yeni kullanıcılar için hazırlanacak. Devam edilsin mi?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.add_app_btn.setEnabled(False)
+        self.console.set_progress(15, "Appx paketi ekleniyor...")
+
+        def _task() -> None:
+            add_offline_provisioned_appx(
+                drive, package, dependency_paths=self._app_dependency_paths,
+                license_path=license_file, skip_license=self.skip_license_chk.isChecked(),
+                on_output=worker.log_line.emit,
+            )
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done("Appx uygulaması yeni kullanıcılar için eklendi."))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.add_app_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _get_drive(self) -> str | None:
+        d = self.drive_edit.text().strip()
+        if not d:
+            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen hedef Windows sürücüsünü (örn: W:\\) girin.")
+            return None
+        return d
+
+    def _run_inject(self) -> None:
+        drive = self._get_drive()
+        drv_dir = self.driver_edit.text().strip()
+        if not drive or not drv_dir:
+            return
+        self.inject_btn.setEnabled(False)
+        self.console.set_progress(15, "Sürücüler enjekte ediliyor...")
+
+        def _task() -> None:
+            inject_drivers(drive, drv_dir, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done("Sürücüler eklendi!"))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.inject_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _run_reg_tweaks(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        self.apply_reg_btn.setEnabled(False)
+        self.console.set_progress(30, "Offline Registry uygulanıyor...")
+
+        def _task() -> None:
+            apply_offline_registry_tweaks(
+                drive,
+                bypass_win11=self.chk_win11.isChecked(),
+                disable_telemetry=self.chk_telemetry.isChecked(),
+                classic_context_menu=self.chk_classic_menu.isChecked(),
+                show_file_extensions=self.chk_extensions.isChecked(),
+                disable_bing_search=self.chk_bing.isChecked(),
+                on_output=worker.log_line.emit,
+            )
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done("Registry ayarları uygulandı!"))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.apply_reg_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _scan_appx(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        self.scan_appx_btn.setEnabled(False)
+        self.console.set_progress(20, "Appx paketleri taranıyor...")
+
+        worker = WorkerThread(list_provisioned_appx, drive)
+        worker.finished_ok.connect(self._on_appx_loaded)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.scan_appx_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _on_appx_loaded(self, pkgs: list[AppxPackageInfo]) -> None:
+        self.appx_list.clear()
+        removable = sum(p.recommend_remove for p in pkgs)
+        for p in pkgs:
+            state = "KALDIRMA ADAYI" if p.recommend_remove else "KORU"
+            item = QListWidgetItem(f"[{state}] {p.display_name} ({p.version}) — {p.recommendation_reason}")
+            item.setData(Qt.ItemDataRole.UserRole, p.package_name)
+            item.setData(Qt.ItemDataRole.UserRole + 1, p.recommend_remove)
+            if p.recommend_remove:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked)
+            else:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            self.appx_list.addItem(item)
+        self.appx_summary.setText(
+            f"{len(pkgs)} paket bulundu • {removable} kaldırma önerisi • {len(pkgs) - removable} korunacak"
+        )
+        self.select_recommended_btn.setEnabled(removable > 0)
+        self.clear_appx_btn.setEnabled(removable > 0)
+        self.console.set_progress(100, f"{len(pkgs)} paket sınıflandırıldı.")
+
+    def _select_recommended(self) -> None:
+        for row in range(self.appx_list.count()):
+            item = self.appx_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole + 1):
+                item.setCheckState(Qt.CheckState.Checked)
+
+    def _clear_selection(self) -> None:
+        for row in range(self.appx_list.count()):
+            item = self.appx_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole + 1):
+                item.setCheckState(Qt.CheckState.Unchecked)
+
+    def _remove_appx(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        selected: list[str] = []
+        for i in range(self.appx_list.count()):
+            item = self.appx_list.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                selected.append(item.data(Qt.ItemDataRole.UserRole))
+        if not selected:
+            QMessageBox.information(self, "Bilgi", "Kaldırmak için en az bir paket işaretleyin.")
+            return
+
+        self.remove_appx_btn.setEnabled(False)
+        self.console.set_progress(20, f"{len(selected)} paket kaldırılıyor...")
+
+        def _task() -> None:
+            remove_provisioned_appx(drive, selected, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done("Seçili paketler kaldırıldı!"))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.remove_appx_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _done(self, msg: str) -> None:
+        self.console.set_progress(100, msg)
+        QMessageBox.information(self, "Tamamlandı", msg)
+
+    def _on_error(self, msg: str) -> None:
+        self.console.append_log(f"[HATA] {msg}")
+        self.console.set_progress(0, "Hata oluştu")
+        QMessageBox.critical(self, "Hata", msg)
