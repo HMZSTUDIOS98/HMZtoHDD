@@ -10,6 +10,11 @@ from typing import Callable
 
 from hmz.core.disk_manager import DiskInfo, prepare_disk_for_install
 from hmz.core.iso_manager import dismount_iso, find_install_image, mount_iso
+from hmz.core.offline_editor import (
+    list_provisioned_appx,
+    apply_offline_registry_tweaks,
+    remove_provisioned_appx,
+)
 from hmz.core.runner import run_command
 from hmz.core.unattend import UnattendConfig, save_unattend_xml
 
@@ -26,6 +31,8 @@ class InstallOptions:
     existing_windows_letter: str | None = None
     existing_efi_letter: str | None = None
     unattend: UnattendConfig | None = None
+    edition_name: str = ""
+    optimize_windows11: bool = False
     allow_system_disk: bool = False
 
 
@@ -52,6 +59,8 @@ def install_windows(
     src = Path(opts.source_path).resolve()
     if not src.exists():
         raise FileNotFoundError(f"Kaynak dosya bulunamadı: {src}")
+    if opts.optimize_windows11 and "windows 11" not in opts.edition_name.casefold():
+        raise ValueError("Windows 11 optimizasyonu için Windows 11 sürümü seçilmelidir.")
 
     mounted_iso: Path | None = None
     wim_path: Path
@@ -140,6 +149,29 @@ def install_windows(
         )
         if bcd_res.returncode != 0:
             raise RuntimeError(f"BCDBoot başarısız (kod {bcd_res.returncode}):\n{bcd_res.stdout}")
+
+        if opts.optimize_windows11:
+            if on_output:
+                on_output("[Optimize] Windows 11 için güvenli temizlik profili uygulanıyor.")
+            try:
+                optional_apps = [p.package_name for p in list_provisioned_appx(apply_dir) if p.recommend_remove]
+                if optional_apps:
+                    if on_output:
+                        on_output(f"[Optimize] {len(optional_apps)} tanınan isteğe bağlı uygulama kaldırılacak.")
+                    remove_provisioned_appx(apply_dir, optional_apps, on_output=on_output)
+                elif on_output:
+                    on_output("[Optimize] Güvenli profilde kaldırılacak isteğe bağlı uygulama bulunmadı.")
+                apply_offline_registry_tweaks(
+                    apply_dir,
+                    disable_telemetry=True,
+                    optimize_win11=True,
+                    on_output=on_output,
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    "Windows diske uygulandı ve önyükleme dosyaları hazırlandı ancak Windows 11 optimizasyonu tamamlanamadı. "
+                    f"Hedef disk önyüklenebilir durumda; ayrıntı: {exc}"
+                ) from exc
 
         if on_progress:
             on_progress(100.0)

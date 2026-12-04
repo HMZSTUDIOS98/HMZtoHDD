@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from hmz import __app_name__, __build__, __version__
+from hmz import __app_name__, __build__, __nt_version__, __version__
 from hmz.ui.assets import asset_path
 
 
@@ -50,10 +50,10 @@ class AboutTab(QWidget):
             header_layout.addWidget(logo_lbl)
 
         info_col = QVBoxLayout()
-        title = QLabel(f"{__app_name__} v{__version__} (Alpha)")
+        title = QLabel(f"{__app_name__} — {__nt_version__} Build {__build__} Alpha")
         title.setStyleSheet("font-size: 20px; font-weight: 700; color: #60a5fa;")
         desc = QLabel(
-            f"Build {__build__} • Erken erişim test sürümü.\n"
+            f"Sürüm: v{__version__} • Erken erişim test sürümü.\n"
             "Ücretsiz ve açık kaynaklı WinToHDD alternatifi.\n"
             "USB/DVD olmadan doğrudan HDD/SSD'ye Windows kurulumu, "
             "ISO düzenleme (autounattend.xml) ve offline sistem özelleştirme aracı."

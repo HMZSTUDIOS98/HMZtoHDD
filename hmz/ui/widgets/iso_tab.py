@@ -29,6 +29,8 @@ class IsoTab(QWidget):
         self._source_path: Path | None = None
         self._scan: IsoAppxScan | None = None
         self._editions: list[WimEdition] = []
+        self._cleanup_profile = "Güvenli"
+        self._applying_profile = False
 
         root = QVBoxLayout(self)
         root.setSpacing(12)
@@ -58,11 +60,14 @@ class IsoTab(QWidget):
         self.package_summary = QLabel("ISO taranmadı. Seçilen sürümün kendi paket listesi incelenir.")
         self.package_summary.setWordWrap(True)
         self.select_recommended_btn = QPushButton("Kaldırma Önerilerini Seç")
+        self.select_comprehensive_btn = QPushButton("Kapsamlı Profili Seç")
         self.clear_selection_btn = QPushButton("Seçimi Temizle")
         self.select_recommended_btn.setEnabled(False)
+        self.select_comprehensive_btn.setEnabled(False)
         self.clear_selection_btn.setEnabled(False)
         toolbar.addWidget(self.package_summary, 1)
         toolbar.addWidget(self.select_recommended_btn)
+        toolbar.addWidget(self.select_comprehensive_btn)
         toolbar.addWidget(self.clear_selection_btn)
         package_layout.addLayout(toolbar)
         self.package_list = QListWidget()
@@ -74,7 +79,22 @@ class IsoTab(QWidget):
         package_layout.addWidget(note)
         root.addWidget(package_group)
 
-        setup_group = QGroupBox("3. Kurulum Ayarları ve Yeni ISO")
+        preview_group = QGroupBox("3. Yapılacak Değişikliklerin Önizlemesi")
+        preview_layout = QVBoxLayout(preview_group)
+        self.preview_summary = QLabel("ISO tarandıktan sonra yapılacak değişiklikler burada listelenir.")
+        self.preview_summary.setWordWrap(True)
+        preview_layout.addWidget(self.preview_summary)
+        self.preview_list = QListWidget()
+        self.preview_list.setMinimumHeight(110)
+        self.preview_list.setMaximumHeight(190)
+        preview_layout.addWidget(self.preview_list)
+        preview_note = QLabel("Kaynak ISO değiştirilmez. Yeni ISO yalnızca aşağıdaki önizlemeyi onayladıktan sonra üretilir.")
+        preview_note.setWordWrap(True)
+        preview_note.setStyleSheet("color: #94a3b8;")
+        preview_layout.addWidget(preview_note)
+        root.addWidget(preview_group)
+
+        setup_group = QGroupBox("4. Kurulum Ayarları ve Yeni ISO")
         form = QFormLayout(setup_group)
         self.unattend_enabled = QCheckBox("Katılımsız kurulum ayarları ekle (autounattend.xml)")
         self.unattend_enabled.setChecked(True)
@@ -122,7 +142,7 @@ class IsoTab(QWidget):
         form.addRow("Bootable ISO:", builder_label)
         root.addWidget(setup_group)
 
-        self.build_btn = QPushButton(load_icon("icons/nav_iso.png"), "Düzenlenmiş ISO Oluştur")
+        self.build_btn = QPushButton(load_icon("icons/nav_iso.png"), "Önizlemeyi Onayla ve Yeni ISO Oluştur")
         self.build_btn.setObjectName("PrimaryButton")
         self.build_btn.setEnabled(False)
         root.addWidget(self.build_btn)
@@ -131,7 +151,18 @@ class IsoTab(QWidget):
         self.scan_btn.clicked.connect(self._scan_iso)
         self.edition_combo.currentIndexChanged.connect(self._edition_changed)
         self.select_recommended_btn.clicked.connect(self._select_recommended)
+        self.select_comprehensive_btn.clicked.connect(self._select_comprehensive)
         self.clear_selection_btn.clicked.connect(self._clear_selection)
+        self.package_list.itemChanged.connect(self._on_package_selection_changed)
+        self.unattend_enabled.toggled.connect(self._update_preview)
+        self.locale_combo.currentTextChanged.connect(self._update_preview)
+        self.user_edit.textChanged.connect(self._update_preview)
+        self.pass_edit.textChanged.connect(self._update_preview)
+        self.pc_name_edit.textChanged.connect(self._update_preview)
+        self.chk_bypass_hw.toggled.connect(self._update_preview)
+        self.chk_bypass_msa.toggled.connect(self._update_preview)
+        self.chk_skip_oobe.toggled.connect(self._update_preview)
+        self.out_iso_edit.textChanged.connect(self._update_preview)
         self.work_browse_btn.clicked.connect(self._pick_work_dir)
         self.out_browse_btn.clicked.connect(self._pick_out_iso)
         self.build_btn.clicked.connect(self._build_iso)
@@ -157,6 +188,9 @@ class IsoTab(QWidget):
         self.build_btn.setEnabled(False)
         self.select_recommended_btn.setEnabled(False)
         self.clear_selection_btn.setEnabled(False)
+        self.select_comprehensive_btn.setEnabled(False)
+        self.preview_list.clear()
+        self.preview_summary.setText("ISO tarandıktan sonra yapılacak değişiklikler burada listelenir.")
 
     def _pick_work_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Boş ISO Çalışma Klasörü Seç")
@@ -224,35 +258,108 @@ class IsoTab(QWidget):
 
     def _show_packages(self, packages: list[AppxPackageInfo], edition: WimEdition) -> None:
         self.package_list.clear()
-        removable = sum(package.recommend_remove for package in packages)
+        safe_count = sum(package.recommend_remove for package in packages)
+        comprehensive_count = sum(package.comprehensive_candidate for package in packages)
         for package in packages:
-            badge = "KALDIRMA ADAYI" if package.recommend_remove else "KORU"
+            profile = "safe" if package.recommend_remove else "comprehensive" if package.comprehensive_candidate else "keep"
+            badge = "GÜVENLİ ADAY" if profile == "safe" else "KAPSAMLI ADAY" if profile == "comprehensive" else "KORU"
             item = QListWidgetItem(f"[{badge}] {package.display_name} {package.version} — {package.recommendation_reason}")
             item.setData(Qt.ItemDataRole.UserRole, package.package_name)
-            item.setData(Qt.ItemDataRole.UserRole + 1, package.recommend_remove)
-            if package.recommend_remove:
+            item.setData(Qt.ItemDataRole.UserRole + 1, profile)
+            if profile != "keep":
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(Qt.CheckState.Checked)
+                item.setCheckState(Qt.CheckState.Checked if profile == "safe" else Qt.CheckState.Unchecked)
             else:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             self.package_list.addItem(item)
-        self.package_summary.setText(f"{edition.name}: {len(packages)} paket • {removable} kaldırma adayı • {len(packages)-removable} korunacak")
-        self.select_recommended_btn.setEnabled(removable > 0)
-        self.clear_selection_btn.setEnabled(removable > 0)
+        self._cleanup_profile = "Güvenli"
+        self.package_summary.setText(
+            f"{edition.name}: {len(packages)} paket • {safe_count} güvenli aday • "
+            f"{comprehensive_count} kapsamlı aday • {len(packages)-safe_count-comprehensive_count} korunacak"
+        )
+        self.select_recommended_btn.setEnabled(safe_count > 0)
+        self.select_comprehensive_btn.setEnabled(safe_count + comprehensive_count > 0)
+        self.clear_selection_btn.setEnabled(safe_count + comprehensive_count > 0)
         self.build_btn.setEnabled(True)
+        self._update_preview()
         self.console.set_progress(100, "ISO taraması tamamlandı.")
 
     def _select_recommended(self) -> None:
+        self._applying_profile = True
         for row in range(self.package_list.count()):
             item = self.package_list.item(row)
-            if item.data(Qt.ItemDataRole.UserRole + 1):
+            if item.data(Qt.ItemDataRole.UserRole + 1) != "keep":
+                item.setCheckState(Qt.CheckState.Checked if item.data(Qt.ItemDataRole.UserRole + 1) == "safe" else Qt.CheckState.Unchecked)
+        self._applying_profile = False
+        self._cleanup_profile = "Güvenli"
+        self._update_preview()
+
+    def _select_comprehensive(self) -> None:
+        self._applying_profile = True
+        for row in range(self.package_list.count()):
+            item = self.package_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole + 1) != "keep":
                 item.setCheckState(Qt.CheckState.Checked)
+        self._applying_profile = False
+        self._cleanup_profile = "Kapsamlı"
+        self._update_preview()
 
     def _clear_selection(self) -> None:
         for row in range(self.package_list.count()):
             item = self.package_list.item(row)
-            if item.data(Qt.ItemDataRole.UserRole + 1):
+            if item.data(Qt.ItemDataRole.UserRole + 1) != "keep":
                 item.setCheckState(Qt.CheckState.Unchecked)
+        self._cleanup_profile = "Özel seçim"
+        self._update_preview()
+
+    def _on_package_selection_changed(self, _item: QListWidgetItem) -> None:
+        if not self._applying_profile:
+            self._cleanup_profile = "Özel seçim"
+        self._update_preview()
+
+    def _selected_package_items(self) -> list[QListWidgetItem]:
+        return [
+            self.package_list.item(row)
+            for row in range(self.package_list.count())
+            if self.package_list.item(row).checkState() == Qt.CheckState.Checked
+        ]
+
+    def _update_preview(self, *_args) -> None:
+        if not hasattr(self, "preview_list"):
+            return
+        self.preview_list.clear()
+        if self._scan is None:
+            self.preview_summary.setText("ISO tarandıktan sonra yapılacak değişiklikler burada listelenir.")
+            return
+        edition = next((e for e in self._scan.editions if e.index == self._scan.selected_index), None)
+        selected = self._selected_package_items()
+        self.preview_list.addItem(f"Kaynak ISO korunacak: {self._source_path or '—'}")
+        self.preview_list.addItem(f"Hedef sürüm: {edition.name if edition else '—'}")
+        self.preview_list.addItem(f"Temizlik profili: {self._cleanup_profile}")
+        if selected:
+            for item in selected:
+                self.preview_list.addItem(f"KALDIR: {item.text()}")
+        else:
+            self.preview_list.addItem("Kaldırılacak Appx paketi yok.")
+        if self.unattend_enabled.isChecked():
+            self.preview_list.addItem(f"Katılımsız kurulum dosyası eklenecek; dil: {self.locale_combo.currentText().strip() or 'tr-TR'}")
+            self.preview_list.addItem(f"Yerel kullanıcı: {self.user_edit.text().strip() or 'Admin'}")
+            self.preview_list.addItem("Kurulum parolası: ayarlı" if self.pass_edit.text() else "Kurulum parolası: ayarlı değil")
+            if self.pc_name_edit.text().strip():
+                self.preview_list.addItem(f"Bilgisayar adı: {self.pc_name_edit.text().strip()}")
+            if self.chk_bypass_hw.isChecked():
+                self.preview_list.addItem("Windows 11 donanım gereksinimleri atlanacak.")
+            if self.chk_bypass_msa.isChecked():
+                self.preview_list.addItem("Microsoft hesabı zorunluluğu kaldırılacak.")
+            if self.chk_skip_oobe.isChecked():
+                self.preview_list.addItem("OOBE gizlilik adımları atlanacak.")
+        else:
+            self.preview_list.addItem("autounattend.xml eklenmeyecek.")
+        self.preview_list.addItem(f"Yeni ISO çıktısı: {self.out_iso_edit.text().strip() or 'henüz seçilmedi'}")
+        self.preview_summary.setText(
+            f"{len(selected)} paket kaldırılacak; {self.package_list.count()-len(selected)} paket bu işlemde korunacak. "
+            "ISO üretmeden önce listedeki bütün değişiklikleri gözden geçirin."
+        )
 
     def _build_iso(self) -> None:
         if self._source_path is None or self._scan is None:
@@ -269,12 +376,8 @@ class IsoTab(QWidget):
         if output_path.exists():
             QMessageBox.warning(self, "Çıktı Var", "Mevcut dosyanın üzerine yazılmıyor; başka ad seçin.")
             return
-        selected = [
-            self.package_list.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.package_list.count())
-            if self.package_list.item(i).data(Qt.ItemDataRole.UserRole + 1)
-            and self.package_list.item(i).checkState() == Qt.CheckState.Checked
-        ]
+        selected_items = self._selected_package_items()
+        selected = [item.data(Qt.ItemDataRole.UserRole) for item in selected_items]
         edition = next((e for e in self._scan.editions if e.index == self._scan.selected_index), None)
         if edition is None or self.edition_combo.currentData() != edition.index:
             QMessageBox.warning(self, "Tarama Sürüyor", "Seçili Windows sürümü taraması tamamlanana kadar bekleyin.")
@@ -290,8 +393,11 @@ class IsoTab(QWidget):
             )
         if QMessageBox.question(
             self, "Yeni ISO Oluştur",
-            f"{edition.name} işlenecek. {len(selected)} isteğe bağlı uygulama kaldırılacak.\n"
-            f"Kaynak korunur; yeni ISO: {output_path}\n\nDevam edilsin mi?",
+            f"Önizleme onayı\n\nWindows sürümü: {edition.name}\n"
+            f"Profil: {self._cleanup_profile}\nKaldırılacak paketler ({len(selected)}):\n"
+            + ("\n".join(f"• {item.text()}" for item in selected_items) if selected_items else "• Yok")
+            + f"\n\nKatılımsız kurulum: {'Evet' if unattend else 'Hayır'}\n"
+            f"Kaynak ISO değiştirilmeyecek. Yeni ISO:\n{output_path}\n\nÜretim başlatılsın mı?",
         ) != QMessageBox.StandardButton.Yes:
             return
         self.build_btn.setEnabled(False)

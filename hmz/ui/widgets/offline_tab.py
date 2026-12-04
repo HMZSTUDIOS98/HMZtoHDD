@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -30,6 +31,13 @@ from hmz.core.offline_editor import (
     list_provisioned_appx,
     remove_provisioned_appx,
     update_running_windows_online,
+)
+from hmz.core.catalog import (
+    CatalogItem,
+    apply_catalog_driver,
+    apply_catalog_update,
+    scan_offline_updates,
+    scan_oem_drivers,
 )
 from hmz.ui.assets import load_icon, make_banner_label
 from hmz.ui.widgets.log_console import LogConsole, WorkerThread
@@ -125,6 +133,69 @@ class OfflineTab(QWidget):
         update_layout.addWidget(self.online_update_btn)
         root.addWidget(update_group)
 
+        catalog_group = QGroupBox("Microsoft Update Catalog: Çevrimdışı Güncellemeler ve OEM Sürücüleri")
+        catalog_layout = QVBoxLayout(catalog_group)
+        catalog_note = QLabel(
+            "Önce hedef Windows sürücüsünü yukarıda seçin. HMZtoHDD sürüm ve mimariyi çevrimdışı Windows'tan okur; "
+            "Microsoft Update Catalog'da uygun güncellemeleri veya üretici/model için sürücüleri arar. "
+            "Sonuçları seçip hedef diske uygulayabilirsiniz."
+        )
+        catalog_note.setWordWrap(True)
+        catalog_layout.addWidget(catalog_note)
+
+        updates_header = QHBoxLayout()
+        updates_header.addWidget(QLabel("Güncellemeler"))
+        updates_header.addStretch(1)
+        self.scan_catalog_updates_btn = QPushButton("Hedef Windows'u Tara")
+        self.apply_catalog_updates_btn = QPushButton("Seçilen Güncellemeleri Diske Ekle")
+        self.apply_catalog_updates_btn.setObjectName("PrimaryButton")
+        updates_header.addWidget(self.scan_catalog_updates_btn)
+        updates_header.addWidget(self.apply_catalog_updates_btn)
+        catalog_layout.addLayout(updates_header)
+        self.catalog_updates_list = QListWidget()
+        self.catalog_updates_list.setMinimumHeight(100)
+        self.catalog_updates_list.setMaximumHeight(175)
+        catalog_layout.addWidget(self.catalog_updates_list)
+        self.catalog_updates_summary = QLabel("Henüz tarama yapılmadı.")
+        self.catalog_updates_summary.setWordWrap(True)
+        catalog_layout.addWidget(self.catalog_updates_summary)
+
+        drivers_header = QHBoxLayout()
+        drivers_header.addWidget(QLabel("OEM bilgisayar sürücüleri"))
+        drivers_header.addStretch(1)
+        catalog_layout.addLayout(drivers_header)
+        oem_form = QFormLayout()
+        self.oem_manufacturer = QComboBox()
+        self.oem_manufacturer.addItems(["Dell", "HP", "Lenovo", "ASUS", "Acer", "MSI", "Microsoft", "Diğer"])
+        self.oem_manufacturer.setEditable(True)
+        self.oem_manufacturer.setCurrentText("Dell")
+        self.oem_manufacturer.lineEdit().setPlaceholderText("Diğer üreticiyi yazın")
+        self.oem_model_edit = QLineEdit()
+        self.oem_model_edit.setPlaceholderText("Örn: Latitude 5440 veya ThinkPad T14 Gen 4")
+        oem_row = QHBoxLayout()
+        oem_row.addWidget(self.oem_manufacturer)
+        oem_row.addWidget(self.oem_model_edit, 1)
+        self.scan_oem_drivers_btn = QPushButton("Sürücüleri İnternetten Tara")
+        oem_row.addWidget(self.scan_oem_drivers_btn)
+        oem_form.addRow("Üretici / model:", oem_row)
+        catalog_layout.addLayout(oem_form)
+        self.catalog_drivers_list = QListWidget()
+        self.catalog_drivers_list.setMinimumHeight(100)
+        self.catalog_drivers_list.setMaximumHeight(175)
+        catalog_layout.addWidget(self.catalog_drivers_list)
+        driver_actions = QHBoxLayout()
+        self.apply_catalog_drivers_btn = QPushButton("Seçilen Sürücüleri Diske Ekle")
+        self.apply_catalog_drivers_btn.setObjectName("PrimaryButton")
+        driver_actions.addStretch(1)
+        driver_actions.addWidget(self.apply_catalog_drivers_btn)
+        catalog_layout.addLayout(driver_actions)
+        self.catalog_drivers_summary = QLabel(
+            "Sürücü araması Microsoft Update Catalog üzerinden yapılır. Modeli bilgisayarın etiketi veya üretici destek sayfasından alın."
+        )
+        self.catalog_drivers_summary.setWordWrap(True)
+        catalog_layout.addWidget(self.catalog_drivers_summary)
+        root.addWidget(catalog_group)
+
         package_group = QGroupBox("6. Çevrimdışı Windows'a Güncelleme Paketi Ekle")
         package_form = QFormLayout(package_group)
         update_row = QHBoxLayout()
@@ -181,12 +252,165 @@ class OfflineTab(QWidget):
         self.select_recommended_btn.clicked.connect(self._select_recommended)
         self.clear_appx_btn.clicked.connect(self._clear_selection)
         self.online_update_btn.clicked.connect(self._run_online_update)
+        self.scan_catalog_updates_btn.clicked.connect(self._scan_catalog_updates)
+        self.apply_catalog_updates_btn.clicked.connect(self._apply_catalog_updates)
+        self.scan_oem_drivers_btn.clicked.connect(self._scan_catalog_drivers)
+        self.apply_catalog_drivers_btn.clicked.connect(self._apply_catalog_drivers)
         self.update_package_browse_btn.clicked.connect(self._pick_update_package)
         self.add_update_btn.clicked.connect(self._add_update_package)
         self.app_package_browse_btn.clicked.connect(self._pick_app_package)
         self.app_dependencies_btn.clicked.connect(self._pick_dependencies)
         self.app_license_browse_btn.clicked.connect(self._pick_license)
         self.add_app_btn.clicked.connect(self._add_app_package)
+
+    def _scan_catalog_updates(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        self.scan_catalog_updates_btn.setEnabled(False)
+        self.console.set_progress(15, "Çevrimdışı Windows ve Catalog güncellemeleri taranıyor...")
+
+        def _task():
+            return scan_offline_updates(drive, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(self._on_catalog_updates_loaded)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.scan_catalog_updates_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _on_catalog_updates_loaded(self, result) -> None:
+        info, updates = result
+        self.catalog_updates_list.clear()
+        for update in updates:
+            state = " [ZATEN KURULU]" if update.already_installed else ""
+            detail = " • ".join(part for part in (update.last_updated, update.size) if part)
+            label = f"{update.title}{state}"
+            if detail:
+                label += f" — {detail}"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, update)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            if update.already_installed:
+                item.setForeground(Qt.GlobalColor.gray)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self.catalog_updates_list.addItem(item)
+        self.catalog_updates_summary.setText(
+            f"{info.product_name} {info.display_version} • Build {info.build} • {info.architecture} • "
+            f"{len(updates)} sonuç; hiçbir paket otomatik seçilmedi, kurulu KB'ler seçilemez."
+        )
+        self.console.set_progress(100, f"{len(updates)} Catalog güncellemesi listelendi.")
+
+    def _scan_catalog_drivers(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        model = self.oem_model_edit.text().strip()
+        if not model:
+            QMessageBox.warning(self, "Model gerekli", "Bilgisayarın tam modelini girin.")
+            return
+        manufacturer = self.oem_manufacturer.currentText()
+        self.scan_oem_drivers_btn.setEnabled(False)
+        self.console.set_progress(15, "OEM sürücüleri Microsoft Update Catalog'da aranıyor...")
+
+        def _task():
+            return scan_oem_drivers(drive, manufacturer, model, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(self._on_catalog_drivers_loaded)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.scan_oem_drivers_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _on_catalog_drivers_loaded(self, result) -> None:
+        info, drivers = result
+        self.catalog_drivers_list.clear()
+        for driver in drivers:
+            detail = " • ".join(part for part in (driver.products, driver.last_updated, driver.size) if part)
+            label = driver.title + (f" — {detail}" if detail else "")
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, driver)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.catalog_drivers_list.addItem(item)
+        self.catalog_drivers_summary.setText(
+            f"{len(drivers)} sürücü sonucu • Hedef: {info.product_name} {info.display_version} / {info.architecture}. "
+            "Catalog sonuçlarının model eşleşmesini kontrol edip yalnızca istediğiniz paketleri işaretleyin."
+        )
+        self.console.set_progress(100, f"{len(drivers)} OEM sürücüsü listelendi.")
+
+    def _apply_catalog_updates(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        selected = [
+            self.catalog_updates_list.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(self.catalog_updates_list.count())
+            if self.catalog_updates_list.item(row).checkState() == Qt.CheckState.Checked
+        ]
+        if not selected:
+            QMessageBox.information(self, "Güncelleme seçilmedi", "Önce listeden güncelleme seçin.")
+            return
+        if QMessageBox.question(
+            self, "Çevrimdışı Windows'u Güncelle",
+            f"{len(selected)} Microsoft Catalog paketi {drive} Windows'una indirilecek ve eklenecek. "
+            "Bu işlem internet ve yönetici yetkisi gerektirir; bazı güncellemeler yeniden başlatma isteyebilir. Devam edilsin mi?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.apply_catalog_updates_btn.setEnabled(False)
+        self.console.set_progress(10, "Catalog güncellemeleri indiriliyor ve uygulanıyor...")
+
+        def _task() -> None:
+            for index, update in enumerate(selected, start=1):
+                worker.log_line.emit(f"[Catalog] Güncelleme {index}/{len(selected)}: {update.title}")
+                apply_catalog_update(drive, update, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done(f"{len(selected)} çevrimdışı güncelleme uygulandı."))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.apply_catalog_updates_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _apply_catalog_drivers(self) -> None:
+        drive = self._get_drive()
+        if not drive:
+            return
+        selected = [
+            self.catalog_drivers_list.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(self.catalog_drivers_list.count())
+            if self.catalog_drivers_list.item(row).checkState() == Qt.CheckState.Checked
+        ]
+        if not selected:
+            QMessageBox.information(self, "Sürücü seçilmedi", "Önce listeden sürücü seçin.")
+            return
+        if QMessageBox.question(
+            self, "OEM Sürücülerini Çevrimdışı Windows'a Ekle",
+            f"{len(selected)} Microsoft Catalog sürücü paketi {drive} Windows'una indirilecek ve DISM ile eklenecek. "
+            "Model eşleşmesini kontrol ettiğinizden emin olun. Devam edilsin mi?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.apply_catalog_drivers_btn.setEnabled(False)
+        self.console.set_progress(10, "OEM sürücüleri indiriliyor ve uygulanıyor...")
+
+        def _task() -> None:
+            for index, driver in enumerate(selected, start=1):
+                worker.log_line.emit(f"[Catalog] Sürücü {index}/{len(selected)}: {driver.title}")
+                apply_catalog_driver(drive, driver, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: self._done(f"{len(selected)} OEM sürücüsü eklendi."))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.apply_catalog_drivers_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
 
     def _pick_drive(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Windows Sürücüsü Seç")

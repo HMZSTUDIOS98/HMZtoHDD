@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from hmz.core.runner import run_command
+from hmz.core.runner import run_command, run_powershell
 
 
 @dataclass
@@ -21,6 +21,7 @@ class AppxPackageInfo:
     version: str
     recommend_remove: bool = False
     recommendation_reason: str = "Paket tanınmadı; güvenlik için korunuyor."
+    comprehensive_candidate: bool = False
 
 
 _KEEP_PACKAGE_MARKERS = (
@@ -35,6 +36,11 @@ _OPTIONAL_APP_MARKERS = (
     "microsoft.xboxgamingoverlay", "microsoft.549981c3f5f10", "microsoft.windowsfeedbackhub",
     "microsoft.todos", "microsoft.office.onenote",
 )
+_COMPREHENSIVE_APP_MARKERS = (
+    "microsoft.3dbuilder", "microsoft.microsoft3dviewer", "microsoft.mixedreality.portal",
+    "microsoft.skypeapp", "microsoft.windowsalarms", "microsoft.windowssoundrecorder",
+    "microsoft.windowscommunicationsapps", "microsoft.clipchamp", "microsoft.windowscamera",
+)
 
 
 def classify_appx_package(package: AppxPackageInfo) -> AppxPackageInfo:
@@ -42,12 +48,15 @@ def classify_appx_package(package: AppxPackageInfo) -> AppxPackageInfo:
     identity = f"{package.package_name} {package.display_name}".casefold()
     if any(marker in identity for marker in _KEEP_PACKAGE_MARKERS):
         return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
-                               "Windows bileşeni veya çalışma zamanı bağımlılığı olarak korundu.")
+                               "Windows bileşeni veya çalışma zamanı bağımlılığı olarak korundu.", False)
     if any(marker in identity for marker in _OPTIONAL_APP_MARKERS):
         return AppxPackageInfo(package.display_name, package.package_name, package.version, True,
-                               "Tanınan isteğe bağlı tüketici uygulaması.")
+                               "Güvenli temizlik profili: tanınan isteğe bağlı tüketici uygulaması.", False)
+    if any(marker in identity for marker in _COMPREHENSIVE_APP_MARKERS):
+        return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
+                               "Kapsamlı profilde seçilebilir isteğe bağlı uygulama; kullanıyorsanız koruyun.", True)
     return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
-                           "Paket tanınmadı; güvenlik için korunuyor.")
+                           "Paket tanınmadı; güvenlik için korunuyor.", False)
 
 
 def _image_argument(windows_drive: str) -> str:
@@ -360,6 +369,7 @@ def apply_offline_registry_tweaks(
     *,
     bypass_win11: bool = False,
     disable_telemetry: bool = False,
+    optimize_win11: bool = False,
     classic_context_menu: bool = False,
     show_file_extensions: bool = False,
     disable_bing_search: bool = False,
@@ -376,15 +386,17 @@ def apply_offline_registry_tweaks(
 
     loaded: list[str] = []
 
-    def _reg(args: list[str]) -> None:
+    def _reg(args: list[str], *, check: bool = True):
         res = run_command(["reg", *args])
-        if res.returncode != 0:
+        if check and res.returncode != 0:
             raise RuntimeError(f"reg {' '.join(args)} hatası:\n{res.stdout}")
+        return res
 
     try:
-        if bypass_win11:
+        if bypass_win11 or optimize_win11:
             _reg(["load", "HKLM\\HMZ_SYS", str(sys_hive)])
             loaded.append("HKLM\\HMZ_SYS")
+        if bypass_win11:
             for key in (
                 "BypassTPMCheck",
                 "BypassSecureBootCheck",
@@ -408,7 +420,24 @@ def apply_offline_registry_tweaks(
             if on_output:
                 on_output("[Reg] Windows 11 donanım kontrolleri devre dışı bırakıldı.")
 
-        if disable_telemetry:
+        if optimize_win11:
+            select = _reg(["query", "HKLM\\HMZ_SYS\\Select", "/v", "Current"])
+            match = re.search(r"Current\s+REG_DWORD\s+0x([0-9a-f]+)", select.stdout, re.IGNORECASE)
+            if not match:
+                raise RuntimeError("Çevrimdışı Windows'un etkin ControlSet bilgisi okunamadı.")
+            control_set = f"ControlSet{int(match.group(1), 16):03d}"
+            optimized_services = ("DiagTrack", "dmwappushservice")
+            for service in optimized_services:
+                service_key = f"HKLM\\HMZ_SYS\\{control_set}\\Services\\{service}"
+                exists = _reg(["query", service_key], check=False)
+                if exists.returncode == 0:
+                    _reg(["add", service_key, "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"])
+                    if on_output:
+                        on_output(f"[Optimize] İsteğe bağlı tanılama hizmeti kapatıldı: {service}")
+            if on_output:
+                on_output("[Optimize] Yalnızca DiagTrack ve dmwappushservice hedeflendi; temel Windows hizmetleri değiştirilmedi.")
+
+        if disable_telemetry or optimize_win11:
             _reg(["load", "HKLM\\HMZ_SW", str(sw_hive)])
             loaded.append("HKLM\\HMZ_SW")
             _reg(
@@ -425,7 +454,7 @@ def apply_offline_registry_tweaks(
                 ]
             )
             if on_output:
-                on_output("[Reg] Telemetri kapatıldı (AllowTelemetry=0).")
+                on_output("[Optimize] Tanılama veri ilkesi en düşük değere ayarlandı (AllowTelemetry=0).")
 
         if (classic_context_menu or show_file_extensions or disable_bing_search) and def_hive.exists():
             _reg(["load", "HKU\\HMZ_DEF", str(def_hive)])

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "product": "HMZtoHDD",
+  "version": "5.0.6485-alpha",
+  "tag_name": "v5.0.6485-alpha",
+  "channel": "alpha",
+  "github_prerelease": false,
+  "github_release_type": "release",
+  "installer": {
+    "asset": "HMZtoHDD-v5.0.6485-alpha-Setup.exe",
+    "sha256_asset": "HMZtoHDD-v5.0.6485-alpha-Setup.exe.sha256",
+    "sha256": "911e4ec27e2c2826fe8d29d49d0ce65a6723da4546c33b44dc608de5c2d8c505",
+    "size_bytes": 34075556
+  },
+  "update_behavior": "GitHub Releases Setup asset is SHA-256 verified, then opened. Stable Inno AppId and UsePreviousAppDir retain an existing install path.",
+  "features": [
+    "**HDD/SSD'ye doğrudan Windows kurulumu:** Windows imajı hedef diske uygulanır. Kurulumdan sonraki ilk açılışta normal Windows OOBE'si, bölge ve klavye adımlarıyla başlar. İsteğe bağlı katılımsız kurulum bu adımları atlayıp yerel hesap oluşturabilir.",
+    "**Windows 11 optimizasyon seçeneği:** Tanınan isteğe bağlı tüketici uygulamalarını ve belirli tanılama hizmetlerini hedefler; temel Windows ve Update hizmetlerini topluca kapatmaz.",
+    "**Çalışan Windows güncellemesi:** Windows Update Agent üzerinden çalışan Windows için tarama, indirme ve kurma akışı bulunur. Eksik `run_powershell` içe aktarımı düzeltildi.",
+    "**Çevrimdışı Windows bakımı:** Hedef Windows'un sürüm/build/mimari/KB bilgilerini okuyup Microsoft Update Catalog'da güncelleme arar; seçilen paketleri indirip doğrulayarak DISM ile uygular. Üretici/modelle OEM sürücüleri aranabilir ve seçilen sürücüler çevrimdışı Windows'a eklenebilir.",
+    "**Windows onarımı:** Çalışan veya çevrimdışı Windows'ta DISM sağlık taraması ve onarımı, ardından SFC çalıştırılabilir. Gerekirse uyumlu ISO/WIM/ESD onarım kaynağı seçilir.",
+    "**ISO düzenleme:** Güvenli/kapsamlı temizleme profilleri, değişiklik önizlemesi ve yeni ISO üretimi bulunur; kaynak ISO korunur.",
+    "**Setup güncelleme ve onarımı:** Uygulama güncellemesi/onarımında gereksiz Setup sayfaları atlanır ve mevcut kurulum dizini korunur. Derleme Setup checksum'u ve `release_catalog.json` üretir.",
+    "**Sürüm kimliği:** Uygulamanın Hakkında bölümü ve Setup, `NT 5.0 Build 6485 Alpha` bilgisini gösterir."
+  ],
+  "validation_pending": [
+    "Uygulama içi güncellemenin yayımlanmış GitHub Release'ten Setup'ı indirip checksum'u doğrulaması ve mevcut kurulumu güncellemesi henüz uçtan uca doğrulanmadı."
+  ]
+}

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from hmz import __app_name__, __version__
+from hmz import __app_name__, __build__
 from hmz.core.privileges import is_admin, relaunch_as_admin
 from hmz.ui.assets import asset_path, load_icon
 from hmz.ui.widgets.about_tab import AboutTab
@@ -30,6 +30,7 @@ from hmz.ui.widgets.install_tab import InstallTab
 from hmz.ui.widgets.iso_tab import IsoTab
 from hmz.ui.widgets.log_console import LogConsole
 from hmz.ui.widgets.offline_tab import OfflineTab
+from hmz.ui.widgets.repair_tab import RepairTab
 from hmz.ui.widgets.update_tab import UpdateTab
 
 DARK_STYLESHEET = """
@@ -57,10 +58,15 @@ QListWidget#NavList {
     border: none;
     outline: none;
 }
+QListWidget#NavList QScrollBar:horizontal {
+    height: 0px;
+    margin: 0px;
+}
 QListWidget#NavList::item {
-    padding: 12px 14px;
+    min-height: 38px;
+    padding: 9px 10px;
     border-radius: 6px;
-    margin: 2px 6px;
+    margin: 2px 4px;
 }
 QListWidget#NavList::item:selected {
     background-color: #2563eb;
@@ -128,7 +134,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"{__app_name__} v{__version__}")
+        self.setWindowTitle(__app_name__)
         self.resize(1040, 740)
         self.setMinimumSize(820, 600)
         self.setStyleSheet(DARK_STYLESHEET)
@@ -148,7 +154,7 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(230)
+        sidebar.setFixedWidth(300)
         side_layout = QVBoxLayout(sidebar)
         side_layout.setContentsMargins(10, 16, 10, 16)
         side_layout.setSpacing(10)
@@ -171,7 +177,7 @@ class MainWindow(QMainWindow):
         title_col.setSpacing(2)
         title = QLabel(__app_name__)
         title.setObjectName("AppTitle")
-        sub = QLabel(f"v{__version__} • Ücretsiz WinToHDD")
+        sub = QLabel(f"NT 5.0 • Build {__build__} Alpha")
         sub.setObjectName("AppSub")
         sub.setWordWrap(True)
         title_col.addWidget(title)
@@ -182,14 +188,20 @@ class MainWindow(QMainWindow):
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("NavList")
         self.nav_list.setIconSize(QSize(24, 24))
+        self.nav_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.nav_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         for label, icon_rel in (
             ("HDD / SSD'ye Kur", "icons/nav_install.png"),
             ("ISO Düzenleyici", "icons/nav_iso.png"),
             ("Kurulu Windows Düzenle", "icons/nav_offline.png"),
+            ("Windows Onarım", "icons/shield_admin.png"),
             ("Güncelleme & Araçlar", "icons/nav_update.png"),
             ("Hakkında", "icons/nav_about.png"),
         ):
-            self.nav_list.addItem(QListWidgetItem(load_icon(icon_rel), label))
+            item = QListWidgetItem(load_icon(icon_rel), label)
+            item.setToolTip(label)
+            self.nav_list.addItem(item)
         self.nav_list.setCurrentRow(0)
         side_layout.addWidget(self.nav_list, 1)
 
@@ -228,12 +240,14 @@ class MainWindow(QMainWindow):
         self.install_tab = InstallTab(self.console)
         self.iso_tab = IsoTab(self.console)
         self.offline_tab = OfflineTab(self.console)
+        self.repair_tab = RepairTab(self.console)
         self.update_tab = UpdateTab(self.console)
         self.about_tab = AboutTab()
 
         self.stack.addWidget(self._wrap_scroll(self.install_tab))
         self.stack.addWidget(self._wrap_scroll(self.iso_tab))
         self.stack.addWidget(self._wrap_scroll(self.offline_tab))
+        self.stack.addWidget(self._wrap_scroll(self.repair_tab))
         self.stack.addWidget(self._wrap_scroll(self.update_tab))
         self.stack.addWidget(self._wrap_scroll(self.about_tab))
 

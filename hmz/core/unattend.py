@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,8 +130,13 @@ def generate_unattend_xml(cfg: UnattendConfig) -> str:
         _sub(acct, "Name", cfg.username.strip())
         _sub(acct, "Group", "Administrators")
         pwd = _sub(acct, "Password")
-        _sub(pwd, "Value", cfg.password)
-        _sub(pwd, "PlainText", "true")
+        if cfg.password:
+            encoded_password = base64.b64encode(cfg.password.encode("utf-16-le")).decode("ascii")
+            _sub(pwd, "Value", encoded_password)
+            _sub(pwd, "PlainText", "false")
+        else:
+            _sub(pwd, "Value", "")
+            _sub(pwd, "PlainText", "true")
 
     ET.indent(root, space="  ")
     xml_body = ET.tostring(root, encoding="unicode")

@@ -28,10 +28,10 @@
   <rect x='108' y='182' width='112' height='32' rx='8' fill='#0f172a' stroke='#93c5fd' stroke-width='2'/>
   <circle cx='126' cy='198' r='4.5' fill='#38bdf8'/>
   <rect x='140' y='194' width='64' height='8' rx='4' fill='#38bdf8'/>
-  <!-- Title & NT 5.0.2195 Badge -->
-  <text x='164' y='282' text-anchor='middle' fill='#ffffff' font-family='Segoe UI, sans-serif' font-size='26' font-weight='700'>HMZtoWindows</text>
+  <!-- Title & Build 6485 Badge -->
+  <text x='164' y='282' text-anchor='middle' fill='#ffffff' font-family='Segoe UI, sans-serif' font-size='26' font-weight='700'>HMZtoHDD</text>
   <rect x='64' y='302' width='200' height='32' rx='16' fill='#0f172a' stroke='#38bdf8' stroke-width='1.5'/>
-  <text x='164' y='323' text-anchor='middle' fill='#7dd3fc' font-family='Segoe UI, sans-serif' font-size='13' font-weight='700'>NT 5.0 • BUILD 2195 ALPHA</text>
+  <text x='164' y='323' text-anchor='middle' fill='#7dd3fc' font-family='Segoe UI, sans-serif' font-size='13' font-weight='700'>NT 5.0 • BUILD 6485 ALPHA</text>
   <!-- Feature bullets -->
   <text x='36' y='395' fill='#e2e8f0' font-family='Segoe UI, sans-serif' font-size='14' font-weight='600'>• Direkt HDD/SSD Kurulumu</text>
   <text x='36' y='428' fill='#e2e8f0' font-family='Segoe UI, sans-serif' font-size='14' font-weight='600'>• ISO &amp; autounattend.xml</text>

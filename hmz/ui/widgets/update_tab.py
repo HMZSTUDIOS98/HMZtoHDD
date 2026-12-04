@@ -5,6 +5,8 @@ from __future__ import annotations
 import webbrowser
 
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from PySide6.QtCore import QEvent, QSettings, Qt
 
 from hmz import __version__
 from hmz.core.updater import (
@@ -23,9 +26,13 @@ from hmz.core.updater import (
     UpdateInfo,
     check_for_updates,
     check_system_tools,
+    download_update_setup,
+    launch_update_setup,
 )
 from hmz.ui.assets import load_icon
 from hmz.ui.widgets.log_console import LogConsole, WorkerThread
+
+BETA_TARGET_DATE = "15 Ocak 2027"
 
 
 class UpdateTab(QWidget):
@@ -36,6 +43,12 @@ class UpdateTab(QWidget):
         self.console = console
         self._worker: WorkerThread | None = None
         self._last_release_url: str | None = None
+        self._update_download_active = False
+        self.settings = QSettings("HMZSTUDIOS98", "HMZtoHDD")
+        self._alpha_build = "-alpha" in __version__.casefold()
+        self._development_build = any(
+            channel in __version__.casefold() for channel in ("-alpha", "-beta", "-rc")
+        )
 
         root = QVBoxLayout(self)
         root.setSpacing(12)
@@ -46,6 +59,46 @@ class UpdateTab(QWidget):
         self.cur_ver_label = QLabel(f"v{__version__}")
         self.cur_ver_label.setStyleSheet("font-weight: 700; color: #60a5fa;")
         upd_form.addRow("Mevcut Sürüm:", self.cur_ver_label)
+
+        self.beta_updates_check = QCheckBox("Beta sürümlerini hemen almak istiyorum")
+        if self._alpha_build:
+            beta_tooltip = (
+                "BETAAA NE ZAMAN GELİYOR?!\n"
+                f"Planlanan çıkış: {BETA_TARGET_DATE}\n"
+                "Takvimleri aç: kutu Alpha aşamasında kilitli. Tıklayıp çıkış planını gör."
+            )
+        else:
+            beta_tooltip = (
+                "Açıkken Alpha ve Beta ön sürümleri kararlı sürümden önce gösterilir."
+            )
+        self.beta_updates_check.setToolTip(beta_tooltip)
+        self.beta_updates_check.setChecked(
+            False if self._alpha_build else
+            self.settings.value("updates/include_prereleases", False, type=bool)
+        )
+        self.beta_updates_check.setEnabled(not self._alpha_build)
+        self.beta_updates_check.toggled.connect(self._save_beta_preference)
+        beta_row = QWidget()
+        beta_row_layout = QVBoxLayout(beta_row)
+        beta_row_layout.setContentsMargins(0, 0, 0, 0)
+        beta_row_layout.setSpacing(4)
+        beta_row_layout.addWidget(self.beta_updates_check)
+        self.beta_info_label = QLabel()
+        self.beta_info_label.setWordWrap(True)
+        self.beta_info_label.setStyleSheet("color: #fbbf24; font-size: 12px;")
+        self.beta_info_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.beta_info_label.setVisible(False)
+        beta_row_layout.addWidget(self.beta_info_label)
+        beta_row.setToolTip(beta_tooltip)
+        if self._alpha_build:
+            # Let the enabled row receive hover events while the checkbox is locked.
+            self.beta_updates_check.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
+            beta_row.setCursor(Qt.CursorShape.PointingHandCursor)
+            beta_row.installEventFilter(self)
+        self.beta_row = beta_row
+        upd_form.addRow("Güncelleme Kanalı:", beta_row)
 
         url_row = QHBoxLayout()
         self.url_edit = QLineEdit(DEFAULT_UPDATE_URL)
@@ -105,12 +158,51 @@ class UpdateTab(QWidget):
         self.status_label.setText("Güncellemeler denetleniyor...")
         self.console.append_log(f"[Güncelleme] Kontrol ediliyor: {url}")
 
-        worker = WorkerThread(check_for_updates, url)
+        worker = WorkerThread(
+            check_for_updates,
+            url,
+            include_prereleases=(
+                self._development_build or self.beta_updates_check.isChecked()
+            ),
+        )
         worker.finished_ok.connect(self._on_update_result)
         worker.failed.connect(self._on_update_error)
-        worker.finished.connect(lambda: self.check_btn.setEnabled(True))
+        worker.finished.connect(self._on_update_check_finished)
         self._worker = worker
         worker.start()
+
+    def _on_update_check_finished(self) -> None:
+        if not self._update_download_active:
+            self.check_btn.setEnabled(True)
+
+    def _save_beta_preference(self, enabled: bool) -> None:
+        self.settings.setValue("updates/include_prereleases", enabled)
+        self.settings.sync()
+        channel = "Alpha/Beta ön sürümleri" if enabled else "kararlı sürümler"
+        self.console.append_log(f"[Güncelleme] Kanal tercihi: {channel}")
+
+    def eventFilter(self, watched, event) -> bool:
+        if (
+            self._alpha_build
+            and watched is self.beta_row
+            and event.type() == QEvent.Type.MouseButtonRelease
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self._show_beta_release_info()
+            return True
+        return super().eventFilter(watched, event)
+
+    def _show_beta_release_info(self) -> None:
+        detail = (
+            f"Takvimleri aç: planlanan Beta çıkışı {BETA_TARGET_DATE}.\n\n"
+            "Şu an Alpha testindeyiz; bu seçenek Beta hazır olana kadar kilitli. "
+            "Test edilecek yenilikler tamamlanınca Beta sürümü GitHub Releases'te yayımlanacak."
+        )
+        self.beta_info_label.setText(
+            f"Planlanan Beta çıkışı: {BETA_TARGET_DATE}. Yeni özellikler test edilince Releases'te yayımlanacak."
+        )
+        self.beta_info_label.setVisible(True)
+        QMessageBox.information(self, "BETAAA NE ZAMAN GELİYOR?!", detail)
 
     def _on_update_result(self, info: UpdateInfo) -> None:
         if info.has_update:
@@ -118,12 +210,63 @@ class UpdateTab(QWidget):
             self.status_label.setStyleSheet("color: #86efac; font-weight: 700;")
             self._last_release_url = info.release_url
             self.open_release_btn.setVisible(True)
+            if info.setup_download_url:
+                self._start_update_download(info)
+            else:
+                self.status_label.setText(
+                    f"Yeni sürüm v{info.latest_version} bulundu; Release'e sürümle eşleşen Setup ve SHA-256 eklenmemiş."
+                )
         else:
             self.status_label.setText(f"Güncelsiniz (v{info.current_version})")
             self.status_label.setStyleSheet("color: #93c5fd;")
             self.open_release_btn.setVisible(False)
         self.notes_box.setPlainText(info.notes or "Sürüm notu bulunmuyor.")
         self.console.append_log(f"[Güncelleme] {self.status_label.text()}")
+
+    def _start_update_download(self, info: UpdateInfo) -> None:
+        self._update_download_active = True
+        self.check_btn.setEnabled(False)
+        self.open_release_btn.setVisible(False)
+        self.status_label.setText(f"v{info.latest_version} Setup indiriliyor ve SHA-256 doğrulanıyor...")
+        def task():
+            return download_update_setup(info, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(self._on_setup_downloaded)
+        worker.failed.connect(self._on_setup_download_error)
+        worker.finished.connect(self._on_setup_download_finished)
+        self._worker = worker
+        worker.start()
+
+    def _on_setup_downloaded(self, setup_path) -> None:
+        self.status_label.setText(f"Güncelleme Setup hazır: {setup_path.name}; sihirbaz açılıyor...")
+        self.console.append_log(
+            "[Güncelleme] Setup doğrulandı. Önceki kurulum klasörü aynı AppId üzerinden kullanılacak."
+        )
+        try:
+            launch_update_setup(setup_path)
+        except Exception as exc:
+            self.status_label.setText(f"Setup başlatılamadı: {exc}")
+            self.console.append_log(f"[Güncelleme Hatası] {exc}")
+            QMessageBox.critical(self, "Setup Başlatılamadı", str(exc))
+            return
+        QApplication.quit()
+
+    def _on_setup_download_error(self, message: str) -> None:
+        self.status_label.setText(f"Setup indirilemedi/doğrulanamadı: {message}")
+        self.status_label.setStyleSheet("color: #fca5a5;")
+        self.open_release_btn.setVisible(True)
+        self.console.append_log(f"[Güncelleme Hatası] {message}")
+        QMessageBox.warning(
+            self,
+            "Otomatik Güncelleme Başlatılamadı",
+            f"Setup indirilemedi veya doğrulanamadı:\n{message}\n\nRelease sayfasını elle açabilirsiniz.",
+        )
+
+    def _on_setup_download_finished(self) -> None:
+        self._update_download_active = False
+        self.check_btn.setEnabled(True)
 
     def _on_update_error(self, msg: str) -> None:
         self.status_label.setText(f"Kontrol başarısız: {msg}")

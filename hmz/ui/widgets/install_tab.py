@@ -58,6 +58,7 @@ class InstallTab(QWidget):
 
         self.edition_combo = QComboBox()
         src_form.addRow("Windows Sürümü:", self.edition_combo)
+        self.edition_combo.currentIndexChanged.connect(self._update_install_options)
         root.addWidget(src_group)
 
         disk_group = QGroupBox("2. Hedef Disk ve Bölümleme")
@@ -99,11 +100,48 @@ class InstallTab(QWidget):
         opt_group = QGroupBox("3. Kurulum Seçenekleri")
         opt_layout = QVBoxLayout(opt_group)
         self.unattend_chk = QCheckBox(
-            "Katılımsız kurulum (autounattend.xml) ekle: TPM/SecureBoot/RAM + MSA bypass"
+            "Katılımsız kurulum: ilk açılış ekranlarını atla (isteğe bağlı)"
         )
-        self.unattend_chk.setChecked(True)
+        self.unattend_chk.setChecked(False)
+        self.unattend_chk.setToolTip(
+            "Kapalıyken Windows ilk açılışta bölge, klavye ve hesap kurulum ekranlarını gösterir. "
+            "Açıkken autounattend.xml ile yerel kullanıcı/parola ayarlanır ve bu ekranlar atlanır."
+        )
         opt_layout.addWidget(self.unattend_chk)
+        self.optimize_win11_chk = QCheckBox(
+            "Windows 11'i optimize et (isteğe bağlı uygulamalar + tanılama hizmetleri)"
+        )
+        self.optimize_win11_chk.setToolTip(
+            "Yalnızca seçilen Windows 11 imajına uygulanır: tanınan isteğe bağlı tüketici uygulamalarını kaldırır, "
+            "tanılama veri ilkesini ayarlar ve DiagTrack ile dmwappushservice hizmetlerini devre dışı bırakır."
+        )
+        self.optimize_win11_chk.setEnabled(False)
+        opt_layout.addWidget(self.optimize_win11_chk)
         root.addWidget(opt_group)
+
+        account_group = QGroupBox("Windows hesabı ve kurulum ekranları")
+        account_form = QFormLayout(account_group)
+        self.username_edit = QLineEdit("Admin")
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password_edit.setPlaceholderText("Windows hesabı parolası")
+        self.password_confirm_edit = QLineEdit()
+        self.password_confirm_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password_confirm_edit.setPlaceholderText("Parolayı tekrar girin")
+        account_form.addRow("Kullanıcı adı:", self.username_edit)
+        account_form.addRow("Parola:", self.password_edit)
+        account_form.addRow("Parola doğrulama:", self.password_confirm_edit)
+        self.account_note = QLabel(
+            "Bu seçenek kapalıyken Windows ilk açılışta bölge, klavye ve hesap kurulum ekranlarını gösterir. "
+            "Katılımsız kurulum açıkken bu ekranlar atlanır ve yukarıdaki yerel yönetici hesabı oluşturulur. "
+            "Parola cevap dosyasında Base64 ile kodlanır; bu şifreleme değildir. Başka yerde kullanmadığın bir parola seç."
+        )
+        self.account_note.setWordWrap(True)
+        self.account_note.setStyleSheet("color: #94a3b8;")
+        account_form.addRow("", self.account_note)
+        account_group.setEnabled(self.unattend_chk.isChecked())
+        self.unattend_chk.toggled.connect(account_group.setEnabled)
+        root.addWidget(account_group)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
@@ -190,7 +228,18 @@ class InstallTab(QWidget):
         self.edition_combo.clear()
         for ed in editions:
             self.edition_combo.addItem(ed.display_label)
+        self._update_install_options()
         self.console.set_progress(0, f"{len(editions)} Windows sürümü bulundu.")
+
+    def _update_install_options(self, *_args) -> None:
+        index = self.edition_combo.currentIndex()
+        is_windows_11 = (
+            0 <= index < len(self._editions)
+            and "windows 11" in self._editions[index].name.casefold()
+        )
+        if not is_windows_11:
+            self.optimize_win11_chk.setChecked(False)
+        self.optimize_win11_chk.setEnabled(is_windows_11)
 
     def _start_install(self) -> None:
         src_text = self.source_edit.text().strip()
@@ -207,6 +256,22 @@ class InstallTab(QWidget):
         disk = self._disks[self.disk_combo.currentIndex()]
         edition = self._editions[self.edition_combo.currentIndex()]
         wipe = self.wipe_checkbox.isChecked()
+
+        username = self.username_edit.text().strip()
+        password = self.password_edit.text()
+        if self.unattend_chk.isChecked():
+            if not username or len(username) > 20 or any(char in username for char in '\\/:*?"<>|'):
+                QMessageBox.warning(
+                    self, "Kullanıcı adı geçersiz",
+                    "Windows yerel kullanıcı adı boş olamaz, en fazla 20 karakter olabilir ve \\/:*?\"<>| karakterlerini içeremez.",
+                )
+                return
+            if not password:
+                QMessageBox.warning(self, "Parola gerekli", "Katılımsız kurulum için yerel hesabın parolasını girin.")
+                return
+            if password != self.password_confirm_edit.text():
+                QMessageBox.warning(self, "Parolalar eşleşmiyor", "Parola ve doğrulama alanları aynı olmalı.")
+                return
 
         if wipe and (disk.is_system or disk.is_boot):
             QMessageBox.critical(
@@ -238,7 +303,13 @@ class InstallTab(QWidget):
             wipe_disk=wipe,
             existing_windows_letter=self.win_letter_edit.text().strip() or None,
             existing_efi_letter=self.efi_letter_edit.text().strip() or None,
-            unattend=UnattendConfig() if self.unattend_chk.isChecked() else None,
+            unattend=(
+                UnattendConfig(username=username, password=password)
+                if self.unattend_chk.isChecked()
+                else None
+            ),
+            edition_name=edition.name,
+            optimize_windows11=self.optimize_win11_chk.isChecked(),
         )
 
         self._cancel_event.clear()
@@ -274,6 +345,8 @@ class InstallTab(QWidget):
     def _on_install_cleanup(self) -> None:
         self.install_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
+        self.password_edit.clear()
+        self.password_confirm_edit.clear()
 
     def _on_error(self, msg: str) -> None:
         self.console.append_log(f"[HATA] {msg}")
