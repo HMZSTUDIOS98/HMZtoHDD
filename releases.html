@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0a0d12">
+  <title>Sürümler · HMZtoHDD</title>
+  <meta name="description" content="HMZtoHDD NT 5.0 Build 6485 Alpha ve eski sürümler: sürüm notları ve kurulum dosyaları.">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="assets/hmztohdd-logo.png">
+  <script>
+    (() => {
+      const k = 'hmztohdd_intro_seen';
+      let seen = false;
+      try { seen = sessionStorage.getItem(k) === '1'; } catch (e) {}
+      const tokens = (typeof window.name === 'string' ? window.name : '').split(';').filter(Boolean);
+      if (!seen && tokens.includes(k + '=1')) seen = true;
+
+      const navEntry = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      const isReload = (navEntry && navEntry.type === 'reload') || (window.performance && window.performance.navigation && window.performance.navigation.type === 1);
+
+      if (seen && !isReload) {
+        document.documentElement.classList.add('intro-skip');
+      } else {
+        try { sessionStorage.setItem(k, '1'); } catch (e) {}
+        if (!tokens.includes(k + '=1')) {
+          try { window.name = tokens.concat(k + '=1').join(';'); } catch (e) {}
+        }
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="boot-intro" id="boot-intro" role="dialog" aria-label="HMZtoHDD Açılışı">
+    <div class="me-ribbon" aria-hidden="true"></div>
+    <div class="me-ribbon inner" aria-hidden="true"></div>
+    <div class="boot-stage">
+      <div class="boot-logo-wrap">
+        <img class="boot-logo" src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="84" height="84">
+      </div>
+      <span class="me-kicker">NT 5.0 · Millennium Edition</span>
+      <h2 class="boot-title">HMZtoHDD</h2>
+      <p class="boot-sub">Doğrudan disk kurulumu, ISO düzenleme ve sistem bakımı.</p>
+      <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
+      <button class="boot-skip" id="boot-skip" type="button">Geç →</button>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="wrap top">
+      <a class="brand" href="index.html">
+        <img src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="34" height="34">
+        <span>HMZtoHDD</span>
+      </a>
+      <nav class="nav" aria-label="HMZtoHDD gezinme">
+        <a href="index.html" data-page="index.html">Ana Sayfa</a>
+        <a href="features.html" data-page="features.html">Özellikler</a>
+        <a href="releases.html" data-page="releases.html">Sürümler</a>
+        <a href="https://github.com/HMZSTUDIOS98/HMZtoHDD" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        <a href="https://hmzstudios98.github.io/" target="_blank" rel="noopener noreferrer">HMZSTUDIOS</a>
+        <a class="dl-pill" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/v5.0.6485-alpha/HMZtoHDD-v5.0.6485-alpha-Setup.exe">Alpha İndir</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="wrap">
+        <div class="eyebrow">Alpha sürüm · 4 Aralık 2026</div>
+        <h2>NT 5.0 Build 6485 Sürüm Notları</h2>
+        <div class="release-box">
+          <p>Disk kurulumu, Windows bakımı ve ISO düzenleme araçları genişletildi.</p>
+          <ul>
+            <li>Windows imajını doğrudan HDD/SSD’ye uygulama ve isteğe bağlı katılımsız ilk kurulum.</li>
+            <li>Çalışan ve çevrimdışı Windows için güncelleme akışları, DISM ve SFC onarımı.</li>
+            <li>ISO temizleme profilleri, değişiklik önizlemesi ve yeni ISO üretimi.</li>
+            <li>İsteğe bağlı Windows 11 optimizasyonu; OEM sürücülerini kullanıcı seçer.</li>
+          </ul>
+          <div class="actions">
+            <a class="btn primary" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/v5.0.6485-alpha/HMZtoHDD-v5.0.6485-alpha-Setup.exe">HMZtoHDD-v5.0.6485-alpha-Setup.exe ↗</a>
+            <a class="btn" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/tag/v5.0.6485-alpha" target="_blank" rel="noopener noreferrer">GitHub Releases ↗</a>
+          </div>
+          <p class="alpha-note">Not: USB’den başlatılan klasik Windows Setup akışı bu sürümde yok. Uygulama içi güncellemenin uçtan uca doğrulaması henüz tamamlanmadı.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="wrap">
+        <div class="eyebrow">Arşiv</div>
+        <h2>Eski Sürümler</h2>
+        <div class="old-list">
+          <article class="old-item">
+            <div>
+              <h3>HMZtoHDD v5.0.5000-alpha</h3>
+              <p>2 Aralık 2026 · Önceki Alpha sürümü</p>
+            </div>
+            <div class="old-actions">
+              <a class="btn primary" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/v5.0.5000-alpha/HMZtoHDD-v5.0.5000-alpha-Setup.exe">HMZtoHDD-v5.0.5000-alpha-Setup.exe ↗</a>
+              <a class="btn" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/tag/v5.0.5000-alpha" target="_blank" rel="noopener noreferrer">Sürüm notları ↗</a>
+            </div>
+          </article>
+
+          <article class="old-item">
+            <div>
+              <h3>HMZtoHDD v5.0.2195 (NT 5.0 Build 2195)</h3>
+              <p>2 Aralık 2026 · İlk Alpha sürümü</p>
+            </div>
+            <div class="old-actions">
+              <a class="btn primary" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/Release/HMZtoHDD-v5.0.2195-alpha-Setup.exe">HMZtoHDD-v5.0.2195-alpha-Setup.exe ↗</a>
+              <a class="btn" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/tag/Release" target="_blank" rel="noopener noreferrer">Sürüm notları ↗</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <div class="foot">
+      <span>© 2026 HMZtoHDD · Bir HMZSTUDIOS projesi</span>
+      <div class="footlinks">
+        <a href="index.html">Ana Sayfa</a>
+        <a href="features.html">Özellikler</a>
+        <a href="https://hmzstudios98.github.io/" target="_blank" rel="noopener noreferrer">HMZSTUDIOS</a>
+        <a href="https://github.com/HMZSTUDIOS98/HMZtoHDD" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

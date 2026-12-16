@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0a0d12">
+  <title>Özellikler · HMZtoHDD</title>
+  <meta name="description" content="HMZtoHDD Windows kurulumu, DISM/SFC onarımı ve ISO düzenleme özellikleri.">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="assets/hmztohdd-logo.png">
+  <script>
+    (() => {
+      const k = 'hmztohdd_intro_seen';
+      let seen = false;
+      try { seen = sessionStorage.getItem(k) === '1'; } catch (e) {}
+      const tokens = (typeof window.name === 'string' ? window.name : '').split(';').filter(Boolean);
+      if (!seen && tokens.includes(k + '=1')) seen = true;
+
+      const navEntry = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      const isReload = (navEntry && navEntry.type === 'reload') || (window.performance && window.performance.navigation && window.performance.navigation.type === 1);
+
+      if (seen && !isReload) {
+        document.documentElement.classList.add('intro-skip');
+      } else {
+        try { sessionStorage.setItem(k, '1'); } catch (e) {}
+        if (!tokens.includes(k + '=1')) {
+          try { window.name = tokens.concat(k + '=1').join(';'); } catch (e) {}
+        }
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="boot-intro" id="boot-intro" role="dialog" aria-label="HMZtoHDD Açılışı">
+    <div class="me-ribbon" aria-hidden="true"></div>
+    <div class="me-ribbon inner" aria-hidden="true"></div>
+    <div class="boot-stage">
+      <div class="boot-logo-wrap">
+        <img class="boot-logo" src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="84" height="84">
+      </div>
+      <span class="me-kicker">NT 5.0 · Millennium Edition</span>
+      <h2 class="boot-title">HMZtoHDD</h2>
+      <p class="boot-sub">Doğrudan disk kurulumu, ISO düzenleme ve sistem bakımı.</p>
+      <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
+      <button class="boot-skip" id="boot-skip" type="button">Geç →</button>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="wrap top">
+      <a class="brand" href="index.html">
+        <img src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="34" height="34">
+        <span>HMZtoHDD</span>
+      </a>
+      <nav class="nav" aria-label="HMZtoHDD gezinme">
+        <a href="index.html" data-page="index.html">Ana Sayfa</a>
+        <a href="features.html" data-page="features.html">Özellikler</a>
+        <a href="releases.html" data-page="releases.html">Sürümler</a>
+        <a href="https://github.com/HMZSTUDIOS98/HMZtoHDD" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        <a href="https://hmzstudios98.github.io/" target="_blank" rel="noopener noreferrer">HMZSTUDIOS</a>
+        <a class="dl-pill" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/v5.0.6485-alpha/HMZtoHDD-v5.0.6485-alpha-Setup.exe">Alpha İndir</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="wrap">
+        <div class="eyebrow">Temel yetenekler</div>
+        <h2>Windows kurulum ve bakım araçları</h2>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Doğrudan Disk Kurulumu</h3>
+            <p>Windows imajını doğrudan hedef HDD/SSD bölümüne uygular ve isteğe bağlı katılımsız ilk kurulum sunar.</p>
+          </article>
+          <article class="card">
+            <h3>DISM &amp; SFC Onarımı</h3>
+            <p>Hem çalışan hem de çevrimdışı Windows kurulumları için güncelleme akışları ve sistem onarımı sağlar.</p>
+          </article>
+          <article class="card">
+            <h3>ISO Düzenleme &amp; Üretim</h3>
+            <p>ISO temizleme profilleri, değişiklik önizlemesi ve yeni ISO üretimi ile özelleştirilmiş imajlar hazırlar.</p>
+          </article>
+          <article class="card">
+            <h3>Windows 11 Optimizasyonu</h3>
+            <p>İsteğe bağlı sistem optimizasyon ayarlarını kontrollü biçimde uygulama imkanı verir.</p>
+          </article>
+          <article class="card">
+            <h3>OEM Sürücü Seçimi</h3>
+            <p>Hedef sisteme entegre edilecek OEM sürücülerini kullanıcı doğrudan seçer.</p>
+          </article>
+          <article class="card">
+            <h3>Şeffaf Alpha Süreci</h3>
+            <p>Eksik akışlar ve doğrulama durumu sürüm notlarında açıkça paylaşılır.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <div class="foot">
+      <span>© 2026 HMZtoHDD · Bir HMZSTUDIOS projesi</span>
+      <div class="footlinks">
+        <a href="index.html">Ana Sayfa</a>
+        <a href="releases.html">Sürümler</a>
+        <a href="https://hmzstudios98.github.io/" target="_blank" rel="noopener noreferrer">HMZSTUDIOS</a>
+        <a href="https://github.com/HMZSTUDIOS98/HMZtoHDD" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
