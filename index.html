@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0a0d12">
-  <title>HMZtoHDD · Windows Kurulum ve ISO Aracı</title>
+  <meta name="theme-color" content="#030608">
+  <title>HMZtoHDD · Forsaken Spawn × Pibby</title>
   <meta name="description" content="HMZtoHDD: Windows kurulumu, ISO düzenleme, DISM/SFC onarımı ve çevrimdışı sistem özelleştirme aracı.">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="assets/hmztohdd-logo.png">
@@ -13,47 +13,37 @@
       const k = 'hmztohdd_intro_seen';
       let seen = false;
       try { seen = sessionStorage.getItem(k) === '1'; } catch (e) {}
-      const tokens = (typeof window.name === 'string' ? window.name : '').split(';').filter(Boolean);
-      if (!seen && tokens.includes(k + '=1')) seen = true;
-
-      const navEntry = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
-      const isReload = (navEntry && navEntry.type === 'reload') || (window.performance && window.performance.navigation && window.performance.navigation.type === 1);
-
-      if (seen && !isReload) {
-        document.documentElement.classList.add('intro-skip');
-      } else {
-        try { sessionStorage.setItem(k, '1'); } catch (e) {}
-        if (!tokens.includes(k + '=1')) {
-          try { window.name = tokens.concat(k + '=1').join(';'); } catch (e) {}
-        }
-      }
+      if (seen) document.documentElement.classList.add('intro-skip');
+      else { try { sessionStorage.setItem(k, '1'); } catch (e) {} }
     })();
   </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="boot-intro" id="boot-intro" role="dialog" aria-label="HMZtoHDD Açılışı">
-    <div class="me-ribbon" aria-hidden="true"></div>
-    <div class="me-ribbon inner" aria-hidden="true"></div>
+  <canvas id="pibby-canvas" aria-hidden="true"></canvas>
+  <div class="scanlines" aria-hidden="true"></div>
+  <div class="corruption-goo top-left" aria-hidden="true"></div>
+  <div class="corruption-goo bottom-right" aria-hidden="true"></div>
+
+  <div class="boot-intro" id="boot-intro" role="dialog" aria-label="HMZtoHDD Forsaken Spawn Açılışı">
     <div class="boot-stage">
-      <div class="boot-logo-wrap">
-        <img class="boot-logo" src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="84" height="84">
-      </div>
-      <span class="me-kicker">NT 5.0 · Millennium Edition</span>
-      <h2 class="boot-title">HMZtoHDD</h2>
+      <img class="spawn-emblem" src="assets/forsaken-spawn.webp" alt="Forsaken Spawn" width="96" height="96">
+      <span class="me-kicker">NT 5.0 // SYSTEM BREACH</span>
+      <h2 class="boot-title glitch-text" data-text="HMZtoHDD">HMZtoHDD</h2>
       <p class="boot-sub">Doğrudan disk kurulumu, ISO düzenleme ve sistem bakımı.</p>
-      <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
-      <button class="boot-skip" id="boot-skip" type="button">Geç →</button>
+      <button class="boot-skip" id="boot-skip" type="button">İHLALİ GEÇ →</button>
     </div>
   </div>
 
   <header class="site-header">
     <div class="wrap top">
       <a class="brand" href="index.html">
+        <img class="brand-spawn" src="assets/forsaken-spawn.webp" alt="" width="24" height="24">
         <img src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="34" height="34">
         <span>HMZtoHDD</span>
       </a>
-      <nav class="nav" aria-label="HMZtoHDD gezinme">
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="Menüyü aç veya kapat">☰</button>
+      <nav class="nav" id="main-nav" aria-label="HMZtoHDD gezinme">
         <a href="index.html" data-page="index.html">Ana Sayfa</a>
         <a href="features.html" data-page="features.html">Özellikler</a>
         <a href="releases.html" data-page="releases.html">Sürümler</a>
@@ -67,8 +57,14 @@
   <main id="top">
     <section class="wrap hero">
       <div>
-        <div class="alpha-pill">NT 5.0 Build 6485 · Alpha</div>
-        <h1>Doğrudan disk kurulumu ve <span>ISO kontrolü.</span></h1>
+        <div class="alpha-pill">
+          <img src="assets/forsaken-spawn.webp" alt="" width="16" height="16">
+          NT 5.0 BUILD 6485 · ALPHA BREACH
+        </div>
+        <h1>
+          <span class="glitch-text" data-text="Doğrudan disk">Doğrudan disk</span><br>
+          <span>kurulumu ve ISO kontrolü.</span>
+        </h1>
         <p class="lead">HMZtoHDD; Windows imajlarını doğrudan HDD/SSD’ye uygulama, çevrimdışı sistem bakımı ve ISO özelleştirme işlemlerini tek araçta toplar.</p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/v5.0.6485-alpha/HMZtoHDD-v5.0.6485-alpha-Setup.exe">Alpha sürümünü indir ↗</a>
@@ -77,34 +73,39 @@
         </div>
       </div>
 
-      <div class="panel-mock" aria-hidden="true">
+      <div class="panel-mock" id="panel-mock">
         <div class="panel-head">
           <span>HMZtoHDD · İşlem Modülleri</span>
-          <strong>Hazır</strong>
+          <strong id="panel-status">Hazır</strong>
         </div>
-        <div class="task-row">
+        <button type="button" class="task-row is-active" data-mod="apply">
           <div>Doğrudan HDD/SSD İmaj Kurulumu</div>
           <span>APPLY</span>
-        </div>
-        <div class="task-row">
+        </button>
+        <button type="button" class="task-row" data-mod="repair">
           <div>Çalışan / Çevrimdışı DISM &amp; SFC Onarımı</div>
           <span>REPAIR</span>
-        </div>
-        <div class="task-row">
+        </button>
+        <button type="button" class="task-row" data-mod="build">
           <div>ISO Temizleme Profilleri &amp; Yeni ISO</div>
           <span>BUILD</span>
-        </div>
-        <div class="task-row">
+        </button>
+        <button type="button" class="task-row" data-mod="tweak">
           <div>Windows 11 Optimizasyonu &amp; OEM Sürücü</div>
           <span>TWEAK</span>
-        </div>
+        </button>
+        <button type="button" class="task-row breach-row" data-mod="override">
+          <div>⚠ Pibby Çekirdek Müdahalesi</div>
+          <span>OVERRIDE</span>
+        </button>
+        <div class="panel-console" id="panel-console">&gt; APPLY: Windows imajı doğrudan hedef HDD/SSD bölümüne uygulanıyor...</div>
       </div>
     </section>
 
     <section class="section section-alt">
       <div class="wrap">
-        <div class="eyebrow">Özet</div>
-        <h2>Tek araçta kurulum ve bakım</h2>
+        <div class="eyebrow">// ÖZET</div>
+        <h2 class="glitch-text" data-text="Tek araçta kurulum ve bakım">Tek araçta kurulum ve bakım</h2>
         <div class="grid-3">
           <article class="card">
             <h3>Doğrudan Disk Kurulumu</h3>
@@ -125,7 +126,7 @@
 
   <footer class="wrap footer">
     <div class="foot">
-      <span>© 2026 HMZtoHDD · Bir HMZSTUDIOS projesi</span>
+      <span>© 2026 HMZtoHDD · Forsaken Spawn × Pibby Edition</span>
       <div class="footlinks">
         <a href="features.html">Özellikler</a>
         <a href="releases.html">Sürümler</a>
