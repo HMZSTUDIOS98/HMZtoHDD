@@ -8,32 +8,14 @@
   <meta name="description" content="HMZtoHDD: Windows kurulumu, ISO düzenleme, DISM/SFC onarımı ve çevrimdışı sistem özelleştirme aracı.">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="assets/hmztohdd-logo.png">
-  <script>
-    (() => {
-      const k = 'hmztohdd_intro_seen';
-      let seen = false;
-      try { seen = sessionStorage.getItem(k) === '1'; } catch (e) {}
-      if (seen) document.documentElement.classList.add('intro-skip');
-      else { try { sessionStorage.setItem(k, '1'); } catch (e) {} }
-    })();
-  </script>
-  <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="intro.css">
 </head>
 <body>
   <canvas id="pibby-canvas" aria-hidden="true"></canvas>
   <div class="scanlines" aria-hidden="true"></div>
   <div class="corruption-goo top-left" aria-hidden="true"></div>
   <div class="corruption-goo bottom-right" aria-hidden="true"></div>
-
-  <div class="boot-intro" id="boot-intro" role="dialog" aria-label="HMZtoHDD Forsaken Spawn Açılışı">
-    <div class="boot-stage">
-      <img class="spawn-emblem" src="assets/forsaken-spawn.webp" alt="Forsaken Spawn" width="96" height="96">
-      <span class="me-kicker">NT 5.0 // SYSTEM BREACH</span>
-      <h2 class="boot-title glitch-text" data-text="HMZtoHDD">HMZtoHDD</h2>
-      <p class="boot-sub">Doğrudan disk kurulumu, ISO düzenleme ve sistem bakımı.</p>
-      <button class="boot-skip" id="boot-skip" type="button">İHLALİ GEÇ →</button>
-    </div>
-  </div>
 
   <header class="site-header">
     <div class="wrap top">
@@ -136,6 +118,7 @@
     </div>
   </footer>
 
+  <script src="intro.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
