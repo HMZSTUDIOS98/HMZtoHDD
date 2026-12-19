@@ -4,23 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#030608">
-  <title>HMZtoHDD · Forsaken Spawn × Pibby</title>
+  <title>HMZtoHDD</title>
   <meta name="description" content="HMZtoHDD: Windows kurulumu, ISO düzenleme, DISM/SFC onarımı ve çevrimdışı sistem özelleştirme aracı.">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="assets/hmztohdd-logo.png">
 <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="intro.css">
 </head>
 <body>
-  <canvas id="pibby-canvas" aria-hidden="true"></canvas>
-  <div class="scanlines" aria-hidden="true"></div>
-  <div class="corruption-goo top-left" aria-hidden="true"></div>
-  <div class="corruption-goo bottom-right" aria-hidden="true"></div>
+
+  <dialog class="product-intro disk-intro" aria-labelledby="product-intro-title">
+    <div class="product-stage">
+      <div class="disk-preview" aria-hidden="true">
+        <div class="disk-platter"><i></i></div><div class="disk-scan"></div>
+        <div class="disk-partitions"><i></i><i></i><i></i><i></i></div>
+      </div>
+      <p class="product-kicker">KURULUM VE SİSTEM ARAÇLARI</p>
+      <h2 id="product-intro-title">HMZtoHDD</h2>
+      <p class="disk-steps">Disk · Bölümler · Kurulum</p>
+      <div class="product-progress" aria-hidden="true"><i></i></div>
+      <button class="product-skip" type="button">Açılışı geç →</button>
+    </div>
+  </dialog>
 
   <header class="site-header">
     <div class="wrap top">
       <a class="brand" href="index.html">
-        <img class="brand-spawn" src="assets/forsaken-spawn.webp" alt="" width="24" height="24">
         <img src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="34" height="34">
         <span>HMZtoHDD</span>
       </a>
@@ -40,11 +48,11 @@
     <section class="wrap hero">
       <div>
         <div class="alpha-pill">
-          <img src="assets/forsaken-spawn.webp" alt="" width="16" height="16">
-          NT 5.0 BUILD 6485 · ALPHA BREACH
+
+          NT 5.0 BUILD 6485 · ALPHA
         </div>
         <h1>
-          <span class="glitch-text" data-text="Doğrudan disk">Doğrudan disk</span><br>
+          <span>Doğrudan disk</span><br>
           <span>kurulumu ve ISO kontrolü.</span>
         </h1>
         <p class="lead">HMZtoHDD; Windows imajlarını doğrudan HDD/SSD’ye uygulama, çevrimdışı sistem bakımı ve ISO özelleştirme işlemlerini tek araçta toplar.</p>
@@ -76,9 +84,9 @@
           <div>Windows 11 Optimizasyonu &amp; OEM Sürücü</div>
           <span>TWEAK</span>
         </button>
-        <button type="button" class="task-row breach-row" data-mod="override">
-          <div>⚠ Pibby Çekirdek Müdahalesi</div>
-          <span>OVERRIDE</span>
+        <button type="button" class="task-row" data-mod="storage">
+          <div>Disk Bölümleri</div>
+          <span>STORAGE</span>
         </button>
         <div class="panel-console" id="panel-console">&gt; APPLY: Windows imajı doğrudan hedef HDD/SSD bölümüne uygulanıyor...</div>
       </div>
@@ -87,7 +95,7 @@
     <section class="section section-alt">
       <div class="wrap">
         <div class="eyebrow">// ÖZET</div>
-        <h2 class="glitch-text" data-text="Tek araçta kurulum ve bakım">Tek araçta kurulum ve bakım</h2>
+        <h2>Tek araçta kurulum ve bakım</h2>
         <div class="grid-3">
           <article class="card">
             <h3>Doğrudan Disk Kurulumu</h3>
@@ -108,7 +116,7 @@
 
   <footer class="wrap footer">
     <div class="foot">
-      <span>© 2026 HMZtoHDD · Forsaken Spawn × Pibby Edition</span>
+      <span>© 2026 HMZtoHDD</span>
       <div class="footlinks">
         <a href="features.html">Özellikler</a>
         <a href="releases.html">Sürümler</a>
@@ -118,7 +126,6 @@
     </div>
   </footer>
 
-  <script src="intro.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
