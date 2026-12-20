@@ -1,103 +1,108 @@
 (() => {
-  const root = document.querySelector('.workflow-demo');
-  if (!root) return;
-  const choices = Array.from(root.querySelectorAll('[data-workflow]'));
-  const toggle = root.querySelector('.workflow-toggle');
-  const next = root.querySelector('.workflow-next');
-  const title = root.querySelector('.workflow-title');
-  const detail = root.querySelector('.workflow-detail');
-  const progress = root.querySelector('.workflow-progress');
-  const fill = root.querySelector('.workflow-fill');
-  const percent = root.querySelector('.workflow-percent');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const flows = {
-    install: [
-      ['İmaj önizlemesi', 'Windows imajı bilgileri görüntüleniyor.'],
-      ['Hedef özeti', 'Seçilen disk için örnek kurulum özeti hazırlanıyor.'],
-      ['Kurulum sürüyor', 'Örnek imaj uygulama ilerlemesi gösteriliyor.'],
-      ['Kurulum tamamlandı', 'Simülasyonun sonuç özeti hazır.']
-    ],
-    iso: [
-      ['ISO önizlemesi', 'Örnek ISO içeriği listeleniyor.'],
-      ['Profil seçimi', 'Düzenleme tercihleri önizleniyor.'],
-      ['Yeni ISO hazırlanıyor', 'Örnek çıktı oluşturma ilerlemesi gösteriliyor.'],
-      ['ISO hazır', 'Simülasyonun çıktı özeti hazır.']
-    ],
-    maintenance: [
-      ['Sistem özeti', 'Örnek Windows bakım bilgileri görüntüleniyor.'],
-      ['Kontrol hazırlanıyor', 'Bakım önizlemesi hazırlanıyor.'],
-      ['Bakım sürüyor', 'Örnek işlem ilerlemesi gösteriliyor.'],
-      ['Bakım tamamlandı', 'Simülasyonun sonuç özeti hazır.']
-    ]
+  const panel = document.getElementById('panel-mock');
+  if (!panel) return;
+  const rows = [...panel.querySelectorAll('.task-row')];
+  const cursor = panel.querySelector('.module-cursor');
+  const toggle = panel.querySelector('.module-tour-toggle');
+  const status = panel.querySelector('#panel-status');
+  const log = panel.querySelector('#panel-console');
+  if (!rows.length || !cursor || !toggle || !status || !log) return;
+  const stages = {
+    apply: ['Windows imajı önizleniyor.', 'Hedef disk özeti hazırlanıyor.', 'Örnek kurulum ilerliyor.', 'Kurulum özeti hazır.'],
+    repair: ['Sistem durumu önizleniyor.', 'Bakım kapsamı hazırlanıyor.', 'Örnek onarım ilerliyor.', 'Bakım özeti hazır.'],
+    build: ['ISO içeriği önizleniyor.', 'Düzenleme profili seçiliyor.', 'Örnek ISO çıktısı hazırlanıyor.', 'ISO çıktı özeti hazır.'],
+    tweak: ['Windows seçenekleri önizleniyor.', 'OEM sürücü tercihleri gösteriliyor.', 'Örnek profil hazırlanıyor.', 'Profil özeti hazır.'],
+    storage: ['Disk görünümü hazırlanıyor.', 'Örnek bölümler listeleniyor.', 'Bölüm özeti hesaplanıyor.', 'Disk özeti hazır.']
   };
-  let flow = 'install', elapsed = 0, playing = !reduced.matches;
-  let visible = true, last = 0, frame = 0, shown = -1;
-  const duration = 10000;
-  function render() {
-    const value = Math.min(100, Math.floor(elapsed / duration * 100));
-    const step = Math.min(3, Math.floor(value / 25));
-    if (step !== shown) {
-      shown = step;
-      [title.textContent, detail.textContent] = flows[flow][step];
-      root.dataset.step = String(step);
-      root.querySelectorAll('.workflow-steps li').forEach((item, index) => {
-        item.dataset.state = index < step ? 'done' : index === step ? 'current' : 'next';
-        if (index === step) item.setAttribute('aria-current', 'step');
-        else item.removeAttribute('aria-current');
-      });
-    }
-    fill.style.width = value + '%';
-    percent.textContent = value + '%';
-    progress.setAttribute('aria-valuenow', String(value));
-  }
-  function tick(now) {
-    frame = 0;
-    if (!playing || !visible || document.hidden) { last = 0; return; }
-    if (!last) last = now;
-    elapsed += Math.min(now - last, 100);
-    last = now;
-    if (elapsed >= duration) {
-      elapsed = 0;
-      shown = -1;
-    }
-    render();
-    frame = requestAnimationFrame(tick);
-  }
-  function sync() {
+  const meter = document.createElement('div');
+  meter.className = 'module-meter';
+  meter.setAttribute('aria-hidden', 'true');
+  meter.innerHTML = '<span class="module-meter-fill"></span>';
+  log.after(meter);
+  const fill = meter.firstElementChild;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let playing = !motion.matches, visible = true, current = 0, timer = 0, frame = 0;
+  let generation = 0, positioned = false;
+  function cancel() {
+    generation++;
+    clearTimeout(timer);
     cancelAnimationFrame(frame);
-    frame = 0;
-    last = 0;
+    cursor.classList.remove('clicking');
+  }
+  function controls() {
+    toggle.hidden = motion.matches;
     toggle.textContent = playing ? 'Demoyu durdur' : 'Demoyu oynat';
     toggle.setAttribute('aria-pressed', String(!playing));
-    if (playing && visible && !document.hidden) frame = requestAnimationFrame(tick);
+    if (!playing || !visible || document.hidden) cursor.classList.remove('visible');
   }
-  function select(name) {
-    if (!flows[name]) return;
-    flow = name;
-    elapsed = 0;
-    shown = -1;
-    root.dataset.flow = flow;
-    choices.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.workflow === flow)));
-    render();
-    sync();
+  function preview(index) {
+    const id = generation, key = rows[index].dataset.mod;
+    const sequence = stages[key];
+    if (!sequence) return;
+    let start = 0, previous = -1;
+    function tick(now) {
+      if (id !== generation) return;
+      if (!start) start = now;
+      const progress = Math.min(1, (now - start) / 6000);
+      const step = Math.min(3, Math.floor(progress * 4));
+      if (step !== previous) {
+        previous = step;
+        log.textContent = '> ' + key.toUpperCase() + ': ' + sequence[step];
+        status.textContent = step === 3 ? 'Hazır' : 'Önizleme';
+      }
+      fill.style.width = Math.round(progress * 100) + '%';
+      if (progress < 1) frame = requestAnimationFrame(tick);
+      else if (playing && visible && !document.hidden) timer = setTimeout(move, 1300);
+    }
+    frame = requestAnimationFrame(tick);
   }
-  choices.forEach(button => button.addEventListener('click', () => select(button.dataset.workflow)));
-  toggle.addEventListener('click', () => { playing = !playing; sync(); });
-  next.addEventListener('click', () => {
-    playing = false;
-    const step = Math.min(3, Math.floor(elapsed / (duration / 4)));
-    elapsed = ((step + 1) % 4) * duration / 4;
-    render();
-    sync();
-  });
-  if ('IntersectionObserver' in window) {
-    new IntersectionObserver(entries => {
-      visible = entries[0].isIntersecting;
-      sync();
-    }, { threshold: .1 }).observe(root);
+  function move() {
+    if (!playing || !visible || document.hidden) return;
+    const next = (current + 1) % rows.length, target = rows[next];
+    const box = panel.getBoundingClientRect(), rect = target.getBoundingClientRect();
+    const x = rect.left - box.left - panel.clientLeft + rect.width * .76;
+    const y = rect.top - box.top - panel.clientTop + rect.height * .60;
+    if (!positioned) {
+      cursor.style.transition = 'none';
+      cursor.style.transform = 'translate(' + (x - 35) + 'px,' + (y + 25) + 'px)';
+      cursor.getBoundingClientRect();
+      cursor.style.transition = '';
+      positioned = true;
+    }
+    cursor.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    cursor.classList.add('visible');
+    timer = setTimeout(() => {
+      cursor.classList.add('clicking');
+      target.click();
+    }, 750);
   }
-  document.addEventListener('visibilitychange', sync);
-  reduced.addEventListener('change', () => { playing = !reduced.matches; sync(); });
-  root.querySelector('.workflow-controls').hidden = false;
-  select(flow);
+  rows.forEach((row, index) => row.addEventListener('click', event => {
+    cancel();
+    current = index;
+    if (event.isTrusted) {
+      playing = false;
+      controls();
+    }
+    if (motion.matches) {
+      log.textContent = '> ' + row.dataset.mod.toUpperCase() + ': ' + stages[row.dataset.mod][0];
+      fill.style.width = '0%';
+      return;
+    }
+    preview(index);
+  }));
+  function resume() {
+    cancel();
+    controls();
+    if (visible && !document.hidden && !motion.matches) preview(current);
+  }
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => { playing = !playing; resume(); });
+  if ('IntersectionObserver' in window) new IntersectionObserver(entries => {
+    visible = entries[0].isIntersecting;
+    if (playing) resume();
+  }).observe(panel);
+  document.addEventListener('visibilitychange', () => { if (playing) resume(); });
+  motion.addEventListener('change', () => { playing = !motion.matches; resume(); });
+  controls();
+  if (!motion.matches) preview(current);
 })();
