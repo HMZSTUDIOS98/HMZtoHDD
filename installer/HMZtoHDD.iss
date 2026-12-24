@@ -1,9 +1,9 @@
-; HMZtoHDD Custom Inno Setup 6/7 Script (NT 5.0 Build 6485 Alpha)
+; HMZtoHDD Custom Inno Setup 6/7 Script (NT 5.0 Build 7000 Alpha)
 ; Derlemek icin: "D:\Inno Setup 7\ISCC.exe" installer\HMZtoHDD.iss
 
 #define MyAppName "HMZtoHDD"
-#define MyAppVersion "5.0.6485-alpha"
-#define MyAppNumericVersion "5.0.6485.0"
+#define MyAppVersion "5.0.7000-alpha"
+#define MyAppNumericVersion "5.0.7000.0"
 #define MyAppPublisher "HMZtoHDD"
 #define MyAppExeName "HMZtoHDD.exe"
 #define MyAppId "{8D4F6A2E-1B9C-4E7A-9F3D-219500002000}"
@@ -13,7 +13,7 @@
 AppId={{8D4F6A2E-1B9C-4E7A-9F3D-219500002000}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} NT 5.0 Build 6485 Alpha
+AppVerName={#MyAppName} NT 5.0 Build 7000 Alpha
 VersionInfoVersion={#MyAppNumericVersion}
 VersionInfoProductVersion={#MyAppNumericVersion}
 VersionInfoDescription={#MyAppName} Kurulum ve Bakım Sihirbazı

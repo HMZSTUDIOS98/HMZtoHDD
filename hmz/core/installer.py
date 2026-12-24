@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,11 +12,15 @@ from typing import Callable
 from hmz.core.disk_manager import DiskInfo, prepare_disk_for_install
 from hmz.core.iso_manager import dismount_iso, find_install_image, mount_iso
 from hmz.core.offline_editor import (
-    list_provisioned_appx,
     apply_offline_registry_tweaks,
+    export_host_drivers,
+    inject_drivers,
+    list_provisioned_appx,
     remove_provisioned_appx,
+    set_portable_os,
 )
 from hmz.core.runner import run_command
+from hmz.core.system_helpers import check_free_space, format_gb
 from hmz.core.unattend import UnattendConfig, save_unattend_xml
 
 
@@ -34,6 +39,10 @@ class InstallOptions:
     edition_name: str = ""
     optimize_windows11: bool = False
     allow_system_disk: bool = False
+    windows_size_mb: int | None = None
+    create_winre: bool = False
+    portable_os: bool = False
+    export_host_drivers: bool = False
 
 
 _PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -89,6 +98,8 @@ def install_windows(
             efi_letter, win_letter = prepare_disk_for_install(
                 opts.target_disk,
                 boot_mode=opts.boot_mode,
+                windows_size_mb=opts.windows_size_mb,
+                create_winre=opts.create_winre,
                 allow_system_disk=opts.allow_system_disk,
                 on_output=on_output,
             )
@@ -97,6 +108,13 @@ def install_windows(
                 raise ValueError("Mevcut bölüm kurulumu için Windows ve EFI sürücü harfleri gerekli.")
             win_letter = opts.existing_windows_letter.upper().rstrip(":")
             efi_letter = opts.existing_efi_letter.upper().rstrip(":")
+            min_required = max(18 * 1024 ** 3, int(wim_path.stat().st_size * 2.2))
+            enough, free_b, req_b = check_free_space(f"{win_letter}:\\", min_required)
+            if not enough:
+                raise RuntimeError(
+                    f"{win_letter}:\\ bölümünde yeterli boş alan yok "
+                    f"(Mevcut: {format_gb(free_b)}, Önerilen en az: {format_gb(req_b)})."
+                )
 
         if on_progress:
             on_progress(5.0)
@@ -172,6 +190,14 @@ def install_windows(
                     "Windows diske uygulandı ve önyükleme dosyaları hazırlandı ancak Windows 11 optimizasyonu tamamlanamadı. "
                     f"Hedef disk önyüklenebilir durumda; ayrıntı: {exc}"
                 ) from exc
+
+        if opts.portable_os:
+            set_portable_os(win_letter, enabled=True, on_output=on_output)
+
+        if opts.export_host_drivers:
+            with tempfile.TemporaryDirectory(prefix="hmztohdd-hostdrv-") as drv_tmp:
+                export_host_drivers(drv_tmp, on_output=on_output)
+                inject_drivers(win_letter, drv_tmp, on_output=on_output)
 
         if on_progress:
             on_progress(100.0)

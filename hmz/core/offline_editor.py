@@ -164,20 +164,20 @@ def inject_drivers(
     recurse: bool = True,
     on_output: Callable[[str], None] | None = None,
 ) -> None:
-    """Inject `.inf` drivers into an offline Windows installation via DISM."""
-    drive = windows_drive.rstrip("\\/").rstrip(":")
+    """Inject `.inf` drivers into an offline Windows drive or mounted WIM folder via DISM."""
+    image = _image_argument(windows_drive)
     drv = str(Path(driver_folder).resolve())
     cmd = [
         "dism",
         "/English",
-        f"/Image:{drive}:\\",
+        f"/Image:{image}",
         "/Add-Driver",
         f"/Driver:{drv}",
     ]
     if recurse:
         cmd.append("/Recurse")
     if on_output:
-        on_output(f"[Driver] Sürücüler enjekte ediliyor: {drv} -> {drive}:\\")
+        on_output(f"[Driver] Sürücüler enjekte ediliyor: {drv} -> {image}")
     res = run_command(cmd, on_output=on_output)
     if res.returncode != 0:
         raise RuntimeError(f"Sürücü enjeksiyonu başarısız:\n{res.stdout}")
@@ -376,13 +376,13 @@ def apply_offline_registry_tweaks(
     on_output: Callable[[str], None] | None = None,
 ) -> None:
     """Mount offline registry hives, apply selected tweaks, and unload cleanly."""
-    drive = windows_drive.rstrip("\\/").rstrip(":")
-    sys_hive = Path(f"{drive}:\\Windows\\System32\\config\\SYSTEM")
-    sw_hive = Path(f"{drive}:\\Windows\\System32\\config\\SOFTWARE")
-    def_hive = Path(f"{drive}:\\Users\\Default\\NTUSER.DAT")
+    root = Path(_image_argument(windows_drive))
+    sys_hive = root / "Windows" / "System32" / "config" / "SYSTEM"
+    sw_hive = root / "Windows" / "System32" / "config" / "SOFTWARE"
+    def_hive = root / "Users" / "Default" / "NTUSER.DAT"
 
     if not sys_hive.exists() or not sw_hive.exists():
-        raise FileNotFoundError(f"{drive}:\\ üzerinde geçerli bir Windows kurulumu bulunamadı.")
+        raise FileNotFoundError(f"{root} üzerinde geçerli bir Windows kurulumu bulunamadı.")
 
     loaded: list[str] = []
 
@@ -512,3 +512,115 @@ def apply_offline_registry_tweaks(
     finally:
         for hive_mount in reversed(loaded):
             run_command(["reg", "unload", hive_mount])
+
+
+def export_host_drivers(
+    dest_dir: str | Path,
+    *,
+    on_output: Callable[[str], None] | None = None,
+) -> Path:
+    """Export third-party drivers from the currently running Windows using pnputil."""
+    dest = Path(dest_dir).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    if on_output:
+        on_output(f"[Driver] Çalışan Windows sürücüleri dışa aktarılıyor -> {dest}")
+    res = run_command(["pnputil", "/export-driver", "*", str(dest)], on_output=on_output)
+    if res.returncode != 0:
+        raise RuntimeError(f"Mevcut sistem sürücüleri dışa aktarılamadı:\n{res.stdout}")
+    return dest
+
+
+def set_portable_os(
+    windows_drive: str,
+    *,
+    enabled: bool = True,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    """Set PortableOperatingSystem flag (Windows To Go) in the offline SYSTEM hive."""
+    drive = windows_drive.rstrip("\\/").rstrip(":")
+    sys_hive = Path(f"{drive}:\\Windows\\System32\\config\\SYSTEM")
+    if not sys_hive.exists():
+        raise FileNotFoundError(f"{drive}:\\ üzerinde SYSTEM kayıt defteri bulunamadı.")
+
+    hive_mount = "HKLM\\HMZ_WTG_SYS"
+    loaded = False
+    try:
+        res = run_command(["reg", "load", hive_mount, str(sys_hive)])
+        if res.returncode != 0:
+            raise RuntimeError(f"SYSTEM hive yüklenemedi:\n{res.stdout}")
+        loaded = True
+        select = run_command(["reg", "query", f"{hive_mount}\\Select", "/v", "Current"])
+        match = re.search(r"Current\s+REG_DWORD\s+0x([0-9a-f]+)", select.stdout, re.IGNORECASE)
+        control_set = f"ControlSet{int(match.group(1), 16):03d}" if match else "ControlSet001"
+        val = "1" if enabled else "0"
+        add_res = run_command([
+            "reg", "add", f"{hive_mount}\\{control_set}\\Control",
+            "/v", "PortableOperatingSystem", "/t", "REG_DWORD", "/d", val, "/f",
+        ])
+        if add_res.returncode != 0:
+            raise RuntimeError(f"PortableOperatingSystem yazılamadı:\n{add_res.stdout}")
+        if on_output:
+            on_output(f"[Windows To Go] PortableOperatingSystem={val} ayarlandı ({control_set}).")
+    finally:
+        if loaded:
+            run_command(["reg", "unload", hive_mount])
+
+
+@dataclass(frozen=True)
+class WindowsFeatureInfo:
+    """Represents an optional Windows feature from DISM /Get-Features."""
+
+    name: str
+    state: str
+
+
+def list_windows_features(windows_drive: str | None = None) -> list[WindowsFeatureInfo]:
+    """List Windows optional features for the running OS or an offline Windows drive."""
+    if windows_drive:
+        drive = _validated_offline_windows_drive(windows_drive)
+        image_arg = f"/Image:{drive}\\"
+    else:
+        image_arg = "/Online"
+
+    res = run_command(["dism", "/English", image_arg, "/Get-Features", "/Format:List"])
+    if res.returncode != 0:
+        raise RuntimeError(f"Windows özellikleri listelenemedi:\n{res.stdout}")
+
+    features: list[WindowsFeatureInfo] = []
+    cur_name = ""
+    for line in res.stdout.splitlines():
+        s = line.strip()
+        if m := re.match(r"^Feature Name\s*:\s*(.+)$", s, re.IGNORECASE):
+            cur_name = m.group(1).strip()
+        elif m := re.match(r"^State\s*:\s*(.+)$", s, re.IGNORECASE):
+            if cur_name:
+                features.append(WindowsFeatureInfo(name=cur_name, state=m.group(1).strip()))
+                cur_name = ""
+    return features
+
+
+def set_windows_feature_state(
+    windows_drive: str | None,
+    feature_name: str,
+    *,
+    enable: bool,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    """Enable or disable a Windows optional feature via DISM."""
+    if not feature_name.strip():
+        raise ValueError("Özellik adı boş olamaz.")
+    if windows_drive:
+        drive = _validated_offline_windows_drive(windows_drive)
+        image_arg = f"/Image:{drive}\\"
+    else:
+        image_arg = "/Online"
+
+    action = "/Enable-Feature" if enable else "/Disable-Feature"
+    cmd = ["dism", "/English", image_arg, action, f"/FeatureName:{feature_name.strip()}", "/NoRestart"]
+    if enable:
+        cmd.append("/All")
+    if on_output:
+        on_output(f"[Özellik] {feature_name} -> {'Etkinleştiriliyor' if enable else 'Devre dışı bırakılıyor'}...")
+    res = run_command(cmd, on_output=on_output)
+    if res.returncode not in (0, 3010):
+        raise RuntimeError(f"Özellik değiştirilemedi ({feature_name}):\n{res.stdout}")

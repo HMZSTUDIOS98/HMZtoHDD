@@ -1,5 +1,16 @@
 # Changelog
 
+## v5.0.7000-alpha (Alpha — NT 5.0 Build 7000)
+
+### Bu sürümde neler var?
+- **Gelişmiş kurulum & disk yönetimi:** Mevcut bilgisayardaki 3. parti sürücüleri (`pnputil`) yeni kuruluma aktarma, Windows To Go (`PortableOperatingSystem=1`) desteği, özel C: + Veri (D:) bölümleme, Kurtarma (WinRE) bölümü oluşturma ve mevcut disk bölümlerini açılır listeden seçme eklendi.
+- **Genişletilmiş ISO düzenleyici:** ISO içine sürücü klasörü, `.msu`/`.cab` güncelleme paketleri ve offline registry ince ayarları gömme; tek sürüm dışa aktarma, `install.esd` yüksek sıkıştırma ve `autounattend.xml` için ürün anahtarı / `FirstLogonCommands` desteği eklendi.
+- **Çevrimdışı bakım & önyükleme onarımı:** Çevrimdışı Windows sürücülerini otomatik algılama, Windows İsteğe Bağlı Özellikleri (`.NET 3.5`, `WSL`, `Hyper-V` vb.) yönetme paneli ve `BCDBoot` ile hızlı önyükleme (BCD / EFI) onarım modu eklendi.
+- **Altyapı & kullanıcı kontrollü güncelleme:** İşlem öncesi boş disk alanı kontrolü (`psutil`), açılışta yarım kalan geçici registry hive/klasör temizliği, log konsoluna **Logu Kaydet (.txt)** / **İşlemi İptal Et** / belirsiz ilerleme çubuğu eklendi. Update sekmesi artık indirilen Setup `.exe` paketini doğruladıktan sonra kullanıcı onayı ile çalıştırıyor.
+
+### Yayın sonrası doğrulama
+- Uygulama içi güncellemenin yayımlanmış GitHub Release'ten Setup'ı indirip checksum'u doğrulaması ve kullanıcı onayı ile kurulumu başlatması uçtan uca doğrulanacak.
+
 ## v5.0.6485-alpha (Alpha — NT 5.0 Build 6485)
 
 ### Bu sürümde neler var?

@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import re
 import shutil
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from hmz.core.offline_editor import AppxPackageInfo, remove_appx_from_image, scan_image_appx_packages
+from hmz.core.offline_editor import (
+    AppxPackageInfo,
+    _convert_esd_to_wim,
+    apply_offline_registry_tweaks,
+    inject_drivers,
+    remove_appx_from_image,
+    scan_image_appx_packages,
+)
 from hmz.core.runner import run_command, run_powershell
+from hmz.core.system_helpers import require_free_space
 
 
 @dataclass
@@ -153,8 +163,130 @@ def scan_iso_appx_packages(iso_path: str | Path, index: int | None = None, *,
         dismount_iso(iso)
 
 
+def _export_single_edition(
+    image_path: Path,
+    edition_index: int,
+    edition_name: str,
+    *,
+    compress_esd: bool = False,
+    on_output: Callable[[str], None] | None = None,
+) -> Path:
+    """Export only the selected edition to WIM or ESD and replace the working image."""
+    target_ext = ".esd" if compress_esd else ".wim"
+    compress_mode = "recovery" if compress_esd else "max"
+    temp_out = image_path.with_name(f"install.hmz-export{target_ext}")
+    temp_out.unlink(missing_ok=True)
+    if on_output:
+        on_output(
+            f"[ISO] Sürüm dışa aktarılıyor ({'ESD sıkıştırma' if compress_esd else 'WIM'}): "
+            f"[{edition_index}] {edition_name}"
+        )
+    res = run_command(
+        [
+            "dism",
+            "/English",
+            "/Export-Image",
+            f"/SourceImageFile:{image_path}",
+            f"/SourceIndex:{edition_index}",
+            f"/DestinationImageFile:{temp_out}",
+            f"/DestinationName:{edition_name}",
+            f"/Compress:{compress_mode}",
+            "/CheckIntegrity",
+        ],
+        on_output=on_output,
+    )
+    if res.returncode != 0:
+        temp_out.unlink(missing_ok=True)
+        raise RuntimeError(f"İmaj dışa aktarılamadı:\n{res.stdout}")
+    final_path = image_path.with_name(f"install{target_ext}")
+    if image_path.exists():
+        image_path.unlink()
+    if final_path.exists() and final_path != temp_out:
+        final_path.unlink()
+    temp_out.replace(final_path)
+    return final_path
+
+
+def _apply_wim_offline_changes(
+    image_path: Path,
+    edition_index: int,
+    *,
+    driver_dir: str | Path | None = None,
+    update_packages: list[str | Path] | None = None,
+    registry_tweaks: dict[str, bool] | None = None,
+    on_output: Callable[[str], None] | None = None,
+) -> Path:
+    """Mount a WIM image and apply drivers, updates, and registry tweaks."""
+    tweaks = {k: bool(v) for k, v in (registry_tweaks or {}).items() if v}
+    updates = [Path(p).resolve() for p in (update_packages or []) if str(p).strip()]
+    has_drivers = bool(driver_dir and str(driver_dir).strip())
+    if not has_drivers and not updates and not tweaks:
+        return image_path
+
+    working = _convert_esd_to_wim(image_path, on_output=on_output) if image_path.suffix.lower() == ".esd" else image_path
+    with tempfile.TemporaryDirectory(prefix="hmztohdd-wimedit-") as temp_name:
+        mount_dir = Path(temp_name) / "mount"
+        mount_dir.mkdir()
+        mount = run_command(
+            [
+                "dism",
+                "/English",
+                "/Mount-Image",
+                f"/ImageFile:{working}",
+                f"/Index:{edition_index}",
+                f"/MountDir:{mount_dir}",
+            ],
+            on_output=on_output,
+        )
+        if mount.returncode != 0:
+            raise RuntimeError(f"Windows imajı özelleştirme için bağlanamadı:\n{mount.stdout}")
+        committed = False
+        try:
+            if has_drivers:
+                inject_drivers(str(mount_dir), driver_dir, on_output=on_output)
+            for pkg in updates:
+                if not pkg.is_file() or pkg.suffix.lower() not in {".cab", ".msu"}:
+                    raise ValueError(f"Geçersiz güncelleme paketi: {pkg}")
+                if on_output:
+                    on_output(f"[ISO] Güncelleme ekleniyor: {pkg.name}")
+                pkg_res = run_command(
+                    ["dism", "/English", f"/Image:{mount_dir}", "/Add-Package", f"/PackagePath:{pkg}", "/PreventPending"],
+                    on_output=on_output,
+                )
+                if pkg_res.returncode != 0:
+                    raise RuntimeError(f"Güncelleme paketi eklenemedi ({pkg.name}):\n{pkg_res.stdout}")
+            if tweaks:
+                apply_offline_registry_tweaks(
+                    str(mount_dir),
+                    bypass_win11=tweaks.get("bypass_win11", False),
+                    disable_telemetry=tweaks.get("disable_telemetry", False),
+                    optimize_win11=tweaks.get("optimize_win11", False),
+                    classic_context_menu=tweaks.get("classic_context_menu", False),
+                    show_file_extensions=tweaks.get("show_file_extensions", False),
+                    disable_bing_search=tweaks.get("disable_bing_search", False),
+                    on_output=on_output,
+                )
+            unmount = run_command(
+                ["dism", "/English", "/Unmount-Image", f"/MountDir:{mount_dir}", "/Commit"],
+                on_output=on_output,
+            )
+            if unmount.returncode != 0:
+                raise RuntimeError(f"Düzenlenen imaj kaydedilemedi:\n{unmount.stdout}")
+            committed = True
+        finally:
+            if not committed:
+                run_command(["dism", "/English", "/Unmount-Image", f"/MountDir:{mount_dir}", "/Discard"])
+    return working
+
+
 def customize_iso(source_iso: str | Path, work_dir: str | Path, output_iso: str | Path,
                   edition_index: int, package_names: list[str], *, unattend=None,
+                  driver_dir: str | Path | None = None,
+                  update_packages: list[str | Path] | None = None,
+                  registry_tweaks: dict[str, bool] | None = None,
+                  keep_only_selected_edition: bool = False,
+                  compress_esd: bool = False,
+                  cancel_event: threading.Event | None = None,
                   on_output: Callable[[str], None] | None = None) -> Path:
     """Extract a clean source ISO copy, apply selected package changes, and rebuild it."""
     source, work, output = Path(source_iso).resolve(), Path(work_dir).resolve(), Path(output_iso).resolve()
@@ -172,14 +304,55 @@ def customize_iso(source_iso: str | Path, work_dir: str | Path, output_iso: str 
         raise ValueError("Yeni ISO, çalışma klasörünün dışında olmalıdır.")
     if work.exists() and any(work.iterdir()):
         raise FileExistsError("ISO için boş bir çalışma klasörü seçin.")
+
+    iso_size = source.stat().st_size
+    require_free_space(work, int(iso_size * 2.2), "ISO çalışma klasörü")
+    require_free_space(output, int(iso_size * 1.1), "Çıktı ISO konumu")
+
+    if cancel_event and cancel_event.is_set():
+        raise RuntimeError("İşlem kullanıcı tarafından iptal edildi.")
+
     if on_output:
         on_output("[ISO] Kaynak ISO çalışma kopyasına çıkarılıyor...")
     extract_iso(source, work, on_output=on_output)
+    if cancel_event and cancel_event.is_set():
+        raise RuntimeError("İşlem kullanıcı tarafından iptal edildi.")
+
     image = find_install_image(work)
     if image is None:
         raise FileNotFoundError("Çalışma kopyasında install.wim veya install.esd bulunamadı.")
+
+    editions = get_wim_editions(image)
+    selected_ed = next((e for e in editions if e.index == edition_index), None)
+    if selected_ed is None:
+        raise ValueError(f"İmajda {edition_index} numaralı Windows sürümü bulunamadı.")
+
     if package_names:
-        remove_appx_from_image(image, edition_index, package_names, on_output=on_output)
+        image = remove_appx_from_image(image, edition_index, package_names, on_output=on_output)
+    if cancel_event and cancel_event.is_set():
+        raise RuntimeError("İşlem kullanıcı tarafından iptal edildi.")
+
+    image = _apply_wim_offline_changes(
+        image,
+        edition_index,
+        driver_dir=driver_dir,
+        update_packages=update_packages,
+        registry_tweaks=registry_tweaks,
+        on_output=on_output,
+    )
+
+    if keep_only_selected_edition or compress_esd:
+        if compress_esd and not keep_only_selected_edition and len(editions) > 1:
+            if on_output:
+                on_output("[ISO] ESD sıkıştırma seçili sürüm için uygulanıyor...")
+        _export_single_edition(
+            image,
+            edition_index,
+            selected_ed.name,
+            compress_esd=compress_esd,
+            on_output=on_output,
+        )
+
     if unattend is not None:
         path = save_unattend_xml(unattend, work / "autounattend.xml")
         if on_output:

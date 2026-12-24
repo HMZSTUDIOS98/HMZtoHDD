@@ -24,14 +24,18 @@ from PySide6.QtWidgets import (
 
 from hmz.core.offline_editor import (
     AppxPackageInfo,
+    WindowsFeatureInfo,
     add_offline_provisioned_appx,
     add_offline_windows_update,
     apply_offline_registry_tweaks,
     inject_drivers,
     list_provisioned_appx,
+    list_windows_features,
     remove_provisioned_appx,
+    set_windows_feature_state,
     update_running_windows_online,
 )
+from hmz.core.system_helpers import detect_offline_windows_drives
 from hmz.core.catalog import (
     CatalogItem,
     apply_catalog_driver,
@@ -58,10 +62,13 @@ class OfflineTab(QWidget):
         drv_group = QGroupBox("1. Hedef Offline Windows Sürücüsü")
         drv_form = QFormLayout(drv_group)
         drv_row = QHBoxLayout()
-        self.drive_edit = QLineEdit()
-        self.drive_edit.setPlaceholderText("Örn: W:\\ veya D:\\")
+        self.drive_combo = QComboBox()
+        self.drive_combo.setEditable(True)
+        self.drive_combo.setPlaceholderText("Örn: W:\\ veya D:\\")
+        self.drive_refresh_btn = QPushButton("Yenile")
         self.browse_drive_btn = QPushButton("Klasör/Sürücü Seç")
-        drv_row.addWidget(self.drive_edit, 1)
+        drv_row.addWidget(self.drive_combo, 1)
+        drv_row.addWidget(self.drive_refresh_btn)
         drv_row.addWidget(self.browse_drive_btn)
         drv_form.addRow("Windows Sürücüsü:", drv_row)
         root.addWidget(drv_group)
@@ -243,6 +250,35 @@ class OfflineTab(QWidget):
         package_form.addRow("", package_note)
         root.addWidget(package_group)
 
+        feat_group = QGroupBox("7. Windows İsteğe Bağlı Özellikleri (Features: .NET 3.5, WSL, Hyper-V vb.)")
+        feat_layout = QVBoxLayout(feat_group)
+        feat_top = QHBoxLayout()
+        self.feat_online_chk = QCheckBox("Çalışan Windows'u hedefle")
+        self.feat_filter_edit = QLineEdit()
+        self.feat_filter_edit.setPlaceholderText("Özellik ara (ör. NetFx3, WSL, Hyper-V, Sandbox)...")
+        self.feat_scan_btn = QPushButton("Özellikleri Listele")
+        feat_top.addWidget(self.feat_online_chk)
+        feat_top.addWidget(self.feat_filter_edit, 1)
+        feat_top.addWidget(self.feat_scan_btn)
+        feat_layout.addLayout(feat_top)
+
+        self.feat_list = QListWidget()
+        self.feat_list.setMinimumHeight(120)
+        self.feat_list.setMaximumHeight(200)
+        feat_layout.addWidget(self.feat_list)
+
+        feat_btns = QHBoxLayout()
+        self.feat_enable_btn = QPushButton("Seçili Özelliği Etkinleştir")
+        self.feat_enable_btn.setObjectName("PrimaryButton")
+        self.feat_disable_btn = QPushButton("Seçili Özelliği Devre Dışı Bırak")
+        feat_btns.addStretch(1)
+        feat_btns.addWidget(self.feat_enable_btn)
+        feat_btns.addWidget(self.feat_disable_btn)
+        feat_layout.addLayout(feat_btns)
+        self._all_features: list[WindowsFeatureInfo] = []
+        root.addWidget(feat_group)
+
+        self.drive_refresh_btn.clicked.connect(self._refresh_offline_drives)
         self.browse_drive_btn.clicked.connect(self._pick_drive)
         self.driver_browse_btn.clicked.connect(self._pick_driver_dir)
         self.inject_btn.clicked.connect(self._run_inject)
@@ -262,6 +298,11 @@ class OfflineTab(QWidget):
         self.app_dependencies_btn.clicked.connect(self._pick_dependencies)
         self.app_license_browse_btn.clicked.connect(self._pick_license)
         self.add_app_btn.clicked.connect(self._add_app_package)
+        self.feat_scan_btn.clicked.connect(self._scan_features)
+        self.feat_filter_edit.textChanged.connect(self._filter_features)
+        self.feat_enable_btn.clicked.connect(lambda: self._toggle_feature(True))
+        self.feat_disable_btn.clicked.connect(lambda: self._toggle_feature(False))
+        self._refresh_offline_drives()
 
     def _scan_catalog_updates(self) -> None:
         drive = self._get_drive()
@@ -412,10 +453,18 @@ class OfflineTab(QWidget):
         self._worker = worker
         worker.start()
 
+    def _refresh_offline_drives(self) -> None:
+        current = self.drive_combo.currentText().strip()
+        self.drive_combo.clear()
+        for drv in detect_offline_windows_drives():
+            self.drive_combo.addItem(drv)
+        if current:
+            self.drive_combo.setCurrentText(current)
+
     def _pick_drive(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Windows Sürücüsü Seç")
         if path:
-            self.drive_edit.setText(path)
+            self.drive_combo.setCurrentText(path)
 
     def _pick_driver_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Sürücü Klasörü Seç")
@@ -530,11 +579,74 @@ class OfflineTab(QWidget):
         worker.start()
 
     def _get_drive(self) -> str | None:
-        d = self.drive_edit.text().strip()
+        d = self.drive_combo.currentText().strip()
         if not d:
-            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen hedef Windows sürücüsünü (örn: W:\\) girin.")
+            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen hedef Windows sürücüsünü (örn: W:\\) seçin veya girin.")
             return None
         return d
+
+    def _scan_features(self) -> None:
+        drive: str | None = None
+        if not self.feat_online_chk.isChecked():
+            drive = self._get_drive()
+            if not drive:
+                return
+        self.feat_scan_btn.setEnabled(False)
+        self.console.set_busy("Windows özellikleri listeleniyor...")
+
+        worker = WorkerThread(list_windows_features, drive)
+        worker.finished_ok.connect(self._on_features_loaded)
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.feat_scan_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
+
+    def _on_features_loaded(self, features: list[WindowsFeatureInfo]) -> None:
+        self._all_features = features
+        self._filter_features()
+        self.console.set_progress(100, f"{len(features)} Windows özelliği listelendi.")
+
+    def _filter_features(self) -> None:
+        needle = self.feat_filter_edit.text().strip().casefold()
+        self.feat_list.clear()
+        for feat in self._all_features:
+            if needle and needle not in feat.name.casefold() and needle not in feat.state.casefold():
+                continue
+            item = QListWidgetItem(f"{feat.name}  [{feat.state}]")
+            item.setData(Qt.ItemDataRole.UserRole, feat.name)
+            self.feat_list.addItem(item)
+
+    def _toggle_feature(self, enable: bool) -> None:
+        item = self.feat_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Seçim Gerekli", "Lütfen listeden bir özellik seçin.")
+            return
+        feature_name = item.data(Qt.ItemDataRole.UserRole)
+        drive: str | None = None
+        if not self.feat_online_chk.isChecked():
+            drive = self._get_drive()
+            if not drive:
+                return
+        self.feat_enable_btn.setEnabled(False)
+        self.feat_disable_btn.setEnabled(False)
+        self.console.set_busy(f"{feature_name} güncelleniyor...")
+
+        def _task() -> None:
+            set_windows_feature_state(drive, feature_name, enable=enable, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(_task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: (
+            self._done(f"{feature_name} {'etkinleştirildi' if enable else 'devre dışı bırakıldı'}."),
+            self._scan_features(),
+        ))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: (
+            self.feat_enable_btn.setEnabled(True),
+            self.feat_disable_btn.setEnabled(True),
+        ))
+        self._worker = worker
+        worker.start()
 
     def _run_inject(self) -> None:
         drive = self._get_drive()

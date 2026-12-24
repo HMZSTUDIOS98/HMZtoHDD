@@ -33,7 +33,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     uac_admin=True,
-    icon=['assets\\logo.ico'],
+    icon=['assets/logo.ico'],
     contents_directory='.',
 )
 coll = COLLECT(

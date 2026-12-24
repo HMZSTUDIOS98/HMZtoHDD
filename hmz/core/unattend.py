@@ -21,6 +21,8 @@ class UnattendConfig:
     bypass_msa: bool = True
     skip_oobe: bool = True
     arch: str = "amd64"
+    product_key: str = ""
+    first_logon_commands: tuple[str, ...] | list[str] = ()
 
 
 _UNATTEND_NS = "urn:schemas-microsoft-com:unattend"
@@ -74,6 +76,10 @@ def generate_unattend_xml(cfg: UnattendConfig) -> str:
     setup_pe = _component(pe, "Microsoft-Windows-Setup", cfg.arch)
     user_data = _sub(setup_pe, "UserData")
     _sub(user_data, "AcceptEula", "true")
+    if cfg.product_key.strip():
+        pk = _sub(user_data, "ProductKey")
+        _sub(pk, "Key", cfg.product_key.strip())
+        _sub(pk, "WillShowUI", "OnError")
     if cfg.bypass_win11_checks:
         run_sync = _sub(setup_pe, "RunSynchronous")
         checks = [
@@ -137,6 +143,16 @@ def generate_unattend_xml(cfg: UnattendConfig) -> str:
         else:
             _sub(pwd, "Value", "")
             _sub(pwd, "PlainText", "true")
+
+    commands = [cmd.strip() for cmd in cfg.first_logon_commands if cmd and cmd.strip()]
+    if commands:
+        first_logon = _sub(shell_oobe, "FirstLogonCommands")
+        for order, command in enumerate(commands, start=1):
+            sync = _sub(first_logon, "SynchronousCommand", **{"wcm:action": "add"})
+            _sub(sync, "Order", str(order))
+            _sub(sync, "CommandLine", command)
+            _sub(sync, "Description", f"HMZ FirstLogon Command {order}")
+            _sub(sync, "RequiresUserInput", "false")
 
     ET.indent(root, space="  ")
     xml_body = ET.tostring(root, encoding="unicode")

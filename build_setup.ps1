@@ -1,4 +1,4 @@
-# Build the onedir application and package it with Inno Setup 6 or 7.
+﻿# Build the onedir application and package it with Inno Setup 6 or 7.
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot "releases") | Out-Null

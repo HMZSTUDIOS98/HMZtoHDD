@@ -104,7 +104,111 @@ class TestUpdaterAndUiImports(unittest.TestCase):
     def test_import_main_window(self) -> None:
         import hmz.ui.main_window  # noqa: F401
         import hmz.ui.widgets.about_tab  # noqa: F401
+        import hmz.ui.widgets.offline_tab  # noqa: F401
+        import hmz.ui.widgets.repair_tab  # noqa: F401
         import hmz.ui.widgets.update_tab  # noqa: F401
+
+
+class TestExtendedFeatures(unittest.TestCase):
+    def test_diskpart_split_and_winre(self) -> None:
+        script = build_diskpart_script(
+            1,
+            boot_mode="UEFI",
+            efi_letter="S",
+            windows_letter="W",
+            windows_size_mb=61440,
+            create_winre=True,
+        )
+        self.assertIn("create partition primary size=61440", script)
+        self.assertIn('label="Recovery"', script)
+        self.assertIn('set id="de94bba4-06d1-4d40-a16a-bfd50179d6ac"', script)
+        self.assertIn('label="Data"', script)
+
+        with self.assertRaises(ValueError):
+            build_diskpart_script(1, windows_size_mb=10240)
+
+    def test_unattend_product_key_and_first_logon(self) -> None:
+        cfg = UnattendConfig(
+            username="Admin",
+            product_key="VK7JG-NPHTM-C97JM-9MPGT-3V66T",
+            first_logon_commands=("cmd /c echo hello", "powershell -Command Get-Date"),
+        )
+        xml_str = generate_unattend_xml(cfg)
+        ET.fromstring(xml_str)
+        self.assertIn("VK7JG-NPHTM-C97JM-9MPGT-3V66T", xml_str)
+        self.assertIn("<FirstLogonCommands>", xml_str)
+        self.assertIn("cmd /c echo hello", xml_str)
+
+    def test_appx_classification(self) -> None:
+        from hmz.core.offline_editor import AppxPackageInfo, classify_appx_package
+
+        store = classify_appx_package(AppxPackageInfo("Microsoft Store", "Microsoft.WindowsStore_1.0", "1.0"))
+        self.assertFalse(store.recommend_remove)
+
+        bing = classify_appx_package(AppxPackageInfo("Bing News", "Microsoft.BingNews_1.0", "1.0"))
+        self.assertTrue(bing.recommend_remove)
+
+        clipchamp = classify_appx_package(AppxPackageInfo("Clipchamp", "Microsoft.Clipchamp_1.0", "1.0"))
+        self.assertFalse(clipchamp.recommend_remove)
+        self.assertTrue(clipchamp.comprehensive_candidate)
+
+    def test_catalog_table_parser(self) -> None:
+        from hmz.core.catalog import _CatalogTableParser
+
+        html = """
+        <table>
+          <tr id="12345678-1234-1234-1234-1234567890ab_R0">
+            <td><input type="checkbox"/></td>
+            <td>2026-12 Cumulative Update for Windows 11 (KB5000001)</td>
+            <td>Windows 11</td>
+            <td>Security Updates</td>
+            <td>12/10/2026</td>
+            <td>n/a</td>
+            <td>650 MB</td>
+          </tr>
+        </table>
+        """
+        parser = _CatalogTableParser()
+        parser.feed(html)
+        self.assertEqual(len(parser.items), 1)
+        self.assertEqual(parser.items[0].update_id, "12345678-1234-1234-1234-1234567890ab")
+        self.assertIn("KB5000001", parser.items[0].title)
+        self.assertFalse(parser.items[0].is_driver)
+
+    def test_repair_source_validation(self) -> None:
+        from hmz.core.catalog import OfflineWindowsInfo
+        from hmz.core.repair_manager import RepairImage, validate_repair_source
+
+        target = OfflineWindowsInfo(
+            drive="online",
+            product_name="Windows 11 Pro",
+            display_version="24H2",
+            build="26100",
+            edition="Professional",
+            architecture="x64",
+            installed_kbs=frozenset(),
+        )
+        ok_img = RepairImage(1, "Windows 11 Pro", "x64", "10.0.26100.1", "Professional", "install.wim", "wim")
+        validate_repair_source(target, ok_img)
+
+        bad_arch = RepairImage(1, "Windows 11 Pro", "ARM64", "10.0.26100.1", "Professional", "install.wim", "wim")
+        with self.assertRaises(ValueError):
+            validate_repair_source(target, bad_arch)
+
+        bad_ed = RepairImage(1, "Windows 11 Home", "x64", "10.0.26100.1", "Core", "install.wim", "wim")
+        with self.assertRaises(ValueError):
+            validate_repair_source(target, bad_ed)
+
+    def test_free_space_check(self) -> None:
+        from pathlib import Path
+        from hmz.core.system_helpers import check_free_space, require_free_space
+
+        enough, free_b, _ = check_free_space(Path("."), 1024)
+        self.assertTrue(enough)
+        self.assertGreater(free_b, 0)
+
+        with self.assertRaises(RuntimeError):
+            require_free_space(Path("."), 10**18, "Test")
 
 
 if __name__ == "__main__":

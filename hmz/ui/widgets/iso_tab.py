@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from hmz.core.iso_manager import (
@@ -31,6 +32,8 @@ class IsoTab(QWidget):
         self._editions: list[WimEdition] = []
         self._cleanup_profile = "Güvenli"
         self._applying_profile = False
+        self._cancel_event = threading.Event()
+        self._update_files: list[str] = []
 
         root = QVBoxLayout(self)
         root.setSpacing(12)
@@ -103,15 +106,32 @@ class IsoTab(QWidget):
         self.locale_combo.setEditable(True)
         self.locale_combo.addItems(["tr-TR", "en-US", "de-DE"])
         form.addRow("Dil / Klavye:", self.locale_combo)
+        self.timezone_combo = QComboBox()
+        self.timezone_combo.setEditable(True)
+        self.timezone_combo.addItems([
+            "Turkey Standard Time",
+            "UTC",
+            "W. Europe Standard Time",
+            "GMT Standard Time",
+            "Eastern Standard Time",
+        ])
+        form.addRow("Saat Dilimi:", self.timezone_combo)
         self.user_edit = QLineEdit("Admin")
         self.pass_edit = QLineEdit()
         self.pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.pass_edit.setPlaceholderText("Boş bırakılabilir")
         self.pc_name_edit = QLineEdit()
         self.pc_name_edit.setPlaceholderText("İsteğe bağlı bilgisayar adı")
+        self.product_key_edit = QLineEdit()
+        self.product_key_edit.setPlaceholderText("İsteğe bağlı (ör. XXXXX-XXXXX-XXXXX-XXXXX-XXXXX)")
+        self.first_logon_edit = QPlainTextEdit()
+        self.first_logon_edit.setPlaceholderText("İlk oturum açılışında çalışacak komutlar (her satıra bir komut)")
+        self.first_logon_edit.setMaximumHeight(65)
         form.addRow("Yerel Kullanıcı:", self.user_edit)
         form.addRow("Şifre:", self.pass_edit)
         form.addRow("Bilgisayar Adı:", self.pc_name_edit)
+        form.addRow("Ürün Anahtarı:", self.product_key_edit)
+        form.addRow("İlk Açılış Komutları:", self.first_logon_edit)
         self.chk_bypass_hw = QCheckBox("TPM / Secure Boot / RAM / CPU kontrollerini atla")
         self.chk_bypass_hw.setChecked(True)
         self.chk_bypass_msa = QCheckBox("Microsoft hesabı zorunluluğunu kaldır")
@@ -121,6 +141,44 @@ class IsoTab(QWidget):
         form.addRow("", self.chk_bypass_hw)
         form.addRow("", self.chk_bypass_msa)
         form.addRow("", self.chk_skip_oobe)
+
+        self.driver_dir_edit = QLineEdit()
+        self.driver_dir_edit.setPlaceholderText("İsteğe bağlı: ISO'ya gömülecek .inf sürücü klasörü")
+        self.driver_browse_btn = QPushButton("Klasör Seç")
+        drv_row = QHBoxLayout()
+        drv_row.addWidget(self.driver_dir_edit, 1)
+        drv_row.addWidget(self.driver_browse_btn)
+        form.addRow("Sürücü Klasörü:", drv_row)
+
+        self.updates_edit = QLineEdit()
+        self.updates_edit.setReadOnly(True)
+        self.updates_edit.setPlaceholderText("İsteğe bağlı: ISO'ya entegre edilecek .msu / .cab paketleri")
+        self.updates_browse_btn = QPushButton("Paket Seç")
+        self.updates_clear_btn = QPushButton("Temizle")
+        upd_row = QHBoxLayout()
+        upd_row.addWidget(self.updates_edit, 1)
+        upd_row.addWidget(self.updates_browse_btn)
+        upd_row.addWidget(self.updates_clear_btn)
+        form.addRow("Güncellemeler:", upd_row)
+
+        self.chk_iso_reg_bypass = QCheckBox("İmaj Registry: Win11 donanım kontrolünü kapat (LabConfig)")
+        self.chk_iso_reg_telemetry = QCheckBox("İmaj Registry: Telemetriyi kapat (AllowTelemetry=0)")
+        self.chk_iso_reg_classic = QCheckBox("İmaj Registry: Klasik sağ tık menüsü")
+        self.chk_iso_reg_ext = QCheckBox("İmaj Registry: Dosya uzantılarını göster")
+        self.chk_iso_reg_bing = QCheckBox("İmaj Registry: Başlat menüsü Bing aramasını kapat")
+        for chk in (
+            self.chk_iso_reg_bypass,
+            self.chk_iso_reg_telemetry,
+            self.chk_iso_reg_classic,
+            self.chk_iso_reg_ext,
+            self.chk_iso_reg_bing,
+        ):
+            form.addRow("", chk)
+
+        self.chk_single_edition = QCheckBox("Sadece seçili Windows sürümünü tut (diğer sürümleri çıkar)")
+        self.chk_compress_esd = QCheckBox("Çıktıyı yüksek sıkıştırmalı install.esd olarak kaydet")
+        form.addRow("", self.chk_single_edition)
+        form.addRow("", self.chk_compress_esd)
 
         self.work_edit = QLineEdit()
         self.work_edit.setPlaceholderText("Boş çalışma klasörü seçin")
@@ -156,13 +214,22 @@ class IsoTab(QWidget):
         self.package_list.itemChanged.connect(self._on_package_selection_changed)
         self.unattend_enabled.toggled.connect(self._update_preview)
         self.locale_combo.currentTextChanged.connect(self._update_preview)
+        self.timezone_combo.currentTextChanged.connect(self._update_preview)
         self.user_edit.textChanged.connect(self._update_preview)
         self.pass_edit.textChanged.connect(self._update_preview)
         self.pc_name_edit.textChanged.connect(self._update_preview)
+        self.product_key_edit.textChanged.connect(self._update_preview)
+        self.first_logon_edit.textChanged.connect(self._update_preview)
         self.chk_bypass_hw.toggled.connect(self._update_preview)
         self.chk_bypass_msa.toggled.connect(self._update_preview)
         self.chk_skip_oobe.toggled.connect(self._update_preview)
+        self.driver_dir_edit.textChanged.connect(self._update_preview)
+        self.chk_single_edition.toggled.connect(self._update_preview)
+        self.chk_compress_esd.toggled.connect(self._update_preview)
         self.out_iso_edit.textChanged.connect(self._update_preview)
+        self.driver_browse_btn.clicked.connect(self._pick_driver_dir)
+        self.updates_browse_btn.clicked.connect(self._pick_updates)
+        self.updates_clear_btn.clicked.connect(self._clear_updates)
         self.work_browse_btn.clicked.connect(self._pick_work_dir)
         self.out_browse_btn.clicked.connect(self._pick_out_iso)
         self.build_btn.clicked.connect(self._build_iso)
@@ -196,6 +263,25 @@ class IsoTab(QWidget):
         path = QFileDialog.getExistingDirectory(self, "Boş ISO Çalışma Klasörü Seç")
         if path:
             self.work_edit.setText(path)
+
+    def _pick_driver_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "ISO'ya Gömülecek Sürücü (.inf) Klasörünü Seç")
+        if path:
+            self.driver_dir_edit.setText(path)
+
+    def _pick_updates(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "ISO'ya Entegre Edilecek Güncellemeleri Seç", "", "Windows Güncellemeleri (*.msu *.cab)"
+        )
+        if paths:
+            self._update_files = paths
+            self.updates_edit.setText(f"{len(paths)} paket: " + ", ".join(Path(p).name for p in paths))
+            self._update_preview()
+
+    def _clear_updates(self) -> None:
+        self._update_files = []
+        self.updates_edit.clear()
+        self._update_preview()
 
     def _pick_out_iso(self) -> None:
         initial = self.out_iso_edit.text().strip() or "HMZtoHDD_Custom_Windows.iso"
@@ -355,6 +441,14 @@ class IsoTab(QWidget):
                 self.preview_list.addItem("OOBE gizlilik adımları atlanacak.")
         else:
             self.preview_list.addItem("autounattend.xml eklenmeyecek.")
+        if self.driver_dir_edit.text().strip():
+            self.preview_list.addItem(f"Sürücü enjeksiyonu: {self.driver_dir_edit.text().strip()}")
+        if self._update_files:
+            self.preview_list.addItem(f"Güncelleme entegrasyonu: {len(self._update_files)} paket (.msu/.cab)")
+        if self.chk_single_edition.isChecked():
+            self.preview_list.addItem("Sadece seçili Windows sürümü korunacak.")
+        if self.chk_compress_esd.isChecked():
+            self.preview_list.addItem("Çıktı imajı install.esd olarak sıkıştırılacak.")
         self.preview_list.addItem(f"Yeni ISO çıktısı: {self.out_iso_edit.text().strip() or 'henüz seçilmedi'}")
         self.preview_summary.setText(
             f"{len(selected)} paket kaldırılacak; {self.package_list.count()-len(selected)} paket bu işlemde korunacak. "
@@ -384,13 +478,30 @@ class IsoTab(QWidget):
             return
         unattend = None
         if self.unattend_enabled.isChecked():
+            first_cmds = tuple(
+                line.strip()
+                for line in self.first_logon_edit.toPlainText().splitlines()
+                if line.strip()
+            )
             unattend = UnattendConfig(
                 locale=self.locale_combo.currentText().strip() or "tr-TR",
-                username=self.user_edit.text().strip(), password=self.pass_edit.text(),
+                timezone=self.timezone_combo.currentText().strip() or "Turkey Standard Time",
+                username=self.user_edit.text().strip(),
+                password=self.pass_edit.text(),
                 computer_name=self.pc_name_edit.text().strip(),
                 bypass_win11_checks=self.chk_bypass_hw.isChecked(),
-                bypass_msa=self.chk_bypass_msa.isChecked(), skip_oobe=self.chk_skip_oobe.isChecked(),
+                bypass_msa=self.chk_bypass_msa.isChecked(),
+                skip_oobe=self.chk_skip_oobe.isChecked(),
+                product_key=self.product_key_edit.text().strip(),
+                first_logon_commands=first_cmds,
             )
+        reg_tweaks = {
+            "bypass_win11": self.chk_iso_reg_bypass.isChecked(),
+            "disable_telemetry": self.chk_iso_reg_telemetry.isChecked(),
+            "classic_context_menu": self.chk_iso_reg_classic.isChecked(),
+            "show_file_extensions": self.chk_iso_reg_ext.isChecked(),
+            "disable_bing_search": self.chk_iso_reg_bing.isChecked(),
+        }
         if QMessageBox.question(
             self, "Yeni ISO Oluştur",
             f"Önizleme onayı\n\nWindows sürümü: {edition.name}\n"
@@ -400,21 +511,41 @@ class IsoTab(QWidget):
             f"Kaynak ISO değiştirilmeyecek. Yeni ISO:\n{output_path}\n\nÜretim başlatılsın mı?",
         ) != QMessageBox.StandardButton.Yes:
             return
+        self._cancel_event.clear()
         self.build_btn.setEnabled(False)
         self.scan_btn.setEnabled(False)
-        self.console.set_progress(0, "Yeni ISO hazırlanıyor...")
+        self.console.set_cancel_handler(self._cancel_event.set)
+        self.console.set_busy("Yeni ISO hazırlanıyor...")
 
         def task() -> Path:
-            return customize_iso(self._source_path, work, output_path, edition.index, selected,
-                                 unattend=unattend, on_output=worker.log_line.emit)
+            return customize_iso(
+                self._source_path,
+                work,
+                output_path,
+                edition.index,
+                selected,
+                unattend=unattend,
+                driver_dir=self.driver_dir_edit.text().strip() or None,
+                update_packages=self._update_files or None,
+                registry_tweaks=reg_tweaks,
+                keep_only_selected_edition=self.chk_single_edition.isChecked(),
+                compress_esd=self.chk_compress_esd.isChecked(),
+                cancel_event=self._cancel_event,
+                on_output=worker.log_line.emit,
+            )
 
         worker = WorkerThread(task)
         worker.log_line.connect(self.console.append_log)
         worker.finished_ok.connect(lambda path: self._done(f"Yeni ISO hazır: {path}"))
         worker.failed.connect(self._on_error)
-        worker.finished.connect(lambda: (self.scan_btn.setEnabled(True), self.build_btn.setEnabled(self._scan is not None)))
+        worker.finished.connect(self._on_build_finished)
         self._worker = worker
         worker.start()
+
+    def _on_build_finished(self) -> None:
+        self.console.set_cancel_handler(None)
+        self.scan_btn.setEnabled(True)
+        self.build_btn.setEnabled(self._scan is not None)
 
     def _done(self, message: str) -> None:
         self.console.set_progress(100, message)

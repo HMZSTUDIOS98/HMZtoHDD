@@ -315,3 +315,39 @@ def _run_sfc(info: OfflineWindowsInfo, *, on_output: Callable[[str], None] | Non
     result = run_command(args, on_output=on_output)
     if result.returncode:
         raise RuntimeError(f"DISM onarımı tamamlandı ancak SFC başarısız oldu:\n{result.stdout}")
+
+
+def repair_boot_bcd(
+    windows_drive: str,
+    *,
+    efi_drive: str | None = None,
+    firmware: str = "UEFI",
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    """Repair Windows boot files (BCD) on a target offline Windows installation via BCDBoot."""
+    win_d = windows_drive.strip().rstrip("\\/").rstrip(":").upper()
+    if len(win_d) != 1 or not win_d.isalpha():
+        raise ValueError("Geçerli bir Windows sürücü harfi girin (ör. W).")
+    win_dir = Path(f"{win_d}:\\Windows")
+    if not (win_dir / "System32" / "config" / "SOFTWARE").is_file():
+        raise FileNotFoundError(f"{win_d}:\\ üzerinde geçerli bir Windows kurulumu bulunamadı.")
+
+    fw = firmware.upper().strip()
+    if fw not in {"UEFI", "BIOS", "ALL"}:
+        raise ValueError("Firmware modu UEFI, BIOS veya ALL olmalıdır.")
+
+    cmd = ["bcdboot", str(win_dir)]
+    if efi_drive and efi_drive.strip():
+        efi_d = efi_drive.strip().rstrip("\\/").rstrip(":").upper()
+        if len(efi_d) != 1 or not efi_d.isalpha():
+            raise ValueError("Geçerli bir EFI/Boot sürücü harfi girin (ör. S).")
+        cmd.extend(["/s", f"{efi_d}:"])
+    cmd.extend(["/f", fw])
+
+    if on_output:
+        on_output(f"[BCD] Önyükleme dosyaları yazılıyor: {' '.join(cmd)}")
+    res = run_command(cmd, on_output=on_output)
+    if res.returncode != 0:
+        raise RuntimeError(f"BCDBoot başarısız oldu (kod {res.returncode}):\n{res.stdout}")
+    if on_output:
+        on_output("[BCD] Önyükleme (BCD) onarımı başarıyla tamamlandı.")

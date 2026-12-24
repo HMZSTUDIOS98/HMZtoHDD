@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -79,17 +80,32 @@ class InstallTab(QWidget):
         self.wipe_checkbox.setChecked(True)
         disk_form.addRow("", self.wipe_checkbox)
 
+        split_row = QHBoxLayout()
+        self.win_size_spin = QSpinBox()
+        self.win_size_spin.setRange(0, 4096)
+        self.win_size_spin.setValue(0)
+        self.win_size_spin.setSuffix(" GB")
+        self.win_size_spin.setSpecialValueText("Tüm Disk")
+        self.win_size_spin.setToolTip("0 = Tüm diski kullanır. 20+ GB girerseniz kalan alan ayrı Veri (Data) bölümü yapılır.")
+        self.winre_chk = QCheckBox("Kurtarma (WinRE) bölümü oluştur")
+        split_row.addWidget(self.win_size_spin)
+        split_row.addWidget(self.winre_chk)
+        split_row.addStretch(1)
+        self.split_widget = QWidget()
+        self.split_widget.setLayout(split_row)
+        disk_form.addRow("Windows (C:) Boyutu:", self.split_widget)
+
         part_row = QHBoxLayout()
-        self.win_letter_edit = QLineEdit()
-        self.win_letter_edit.setPlaceholderText("Örn: W")
-        self.win_letter_edit.setMaxLength(2)
-        self.efi_letter_edit = QLineEdit()
-        self.efi_letter_edit.setPlaceholderText("Örn: S")
-        self.efi_letter_edit.setMaxLength(2)
-        part_row.addWidget(QLabel("Windows Harfi:"))
-        part_row.addWidget(self.win_letter_edit)
-        part_row.addWidget(QLabel("EFI/Boot Harfi:"))
-        part_row.addWidget(self.efi_letter_edit)
+        self.win_part_combo = QComboBox()
+        self.win_part_combo.setEditable(True)
+        self.win_part_combo.setPlaceholderText("Örn: W")
+        self.efi_part_combo = QComboBox()
+        self.efi_part_combo.setEditable(True)
+        self.efi_part_combo.setPlaceholderText("Örn: S")
+        part_row.addWidget(QLabel("Windows Bölümü:"))
+        part_row.addWidget(self.win_part_combo, 1)
+        part_row.addWidget(QLabel("EFI/Boot Bölümü:"))
+        part_row.addWidget(self.efi_part_combo, 1)
         self.existing_part_widget = QWidget()
         self.existing_part_widget.setLayout(part_row)
         self.existing_part_widget.setVisible(False)
@@ -117,6 +133,14 @@ class InstallTab(QWidget):
         )
         self.optimize_win11_chk.setEnabled(False)
         opt_layout.addWidget(self.optimize_win11_chk)
+        self.portable_os_chk = QCheckBox(
+            "Windows To Go: Taşınabilir USB SSD/HDD modu (PortableOperatingSystem=1)"
+        )
+        opt_layout.addWidget(self.portable_os_chk)
+        self.export_drivers_chk = QCheckBox(
+            "Bu bilgisayardaki 3. parti sürücüleri yeni Windows'a aktar (pnputil)"
+        )
+        opt_layout.addWidget(self.export_drivers_chk)
         root.addWidget(opt_group)
 
         account_group = QGroupBox("Windows hesabı ve kurulum ekranları")
@@ -157,11 +181,14 @@ class InstallTab(QWidget):
         self.browse_btn.clicked.connect(self._browse_source)
         self.inspect_btn.clicked.connect(self._inspect_source)
         self.refresh_disks_btn.clicked.connect(self.refresh_disks)
-        self.wipe_checkbox.toggled.connect(
-            lambda checked: self.existing_part_widget.setVisible(not checked)
-        )
+        self.disk_combo.currentIndexChanged.connect(self._refresh_partition_combos)
+        self.wipe_checkbox.toggled.connect(self._on_wipe_toggled)
         self.install_btn.clicked.connect(self._start_install)
         self.cancel_btn.clicked.connect(self._cancel_install)
+
+    def _on_wipe_toggled(self, checked: bool) -> None:
+        self.existing_part_widget.setVisible(not checked)
+        self.split_widget.setVisible(checked)
 
     def refresh_disks(self) -> None:
         self.refresh_disks_btn.setEnabled(False)
@@ -179,7 +206,32 @@ class InstallTab(QWidget):
         self.disk_combo.clear()
         for d in disks:
             self.disk_combo.addItem(d.display_label)
+        self._refresh_partition_combos()
         self.console.set_progress(0, f"{len(disks)} disk bulundu.")
+
+    def _refresh_partition_combos(self, *_args) -> None:
+        self.win_part_combo.clear()
+        self.efi_part_combo.clear()
+        idx = self.disk_combo.currentIndex()
+        if not (0 <= idx < len(self._disks)):
+            return
+        disk = self._disks[idx]
+        for p in disk.partitions:
+            if p.drive_letter:
+                letter = p.drive_letter.upper().rstrip(":")
+                desc = f"{letter}: ({p.label or 'Bölüm'}, {p.filesystem or '?'}, {p.size_gb} GB)"
+                self.win_part_combo.addItem(desc, letter)
+                self.efi_part_combo.addItem(desc, letter)
+
+    @staticmethod
+    def _extract_drive_letter(combo: QComboBox) -> str | None:
+        data = combo.currentData()
+        if isinstance(data, str) and data.strip():
+            return data.strip().upper().rstrip(":")
+        text = combo.currentText().strip()
+        if text:
+            return text.split(":")[0].strip().upper()[:1] or None
+        return None
 
     def _browse_source(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -294,6 +346,14 @@ class InstallTab(QWidget):
         if QMessageBox.question(self, "Kurulum Onayı", warn_msg) != QMessageBox.StandardButton.Yes:
             return
 
+        win_size_gb = self.win_size_spin.value()
+        if wipe and 0 < win_size_gb < 20:
+            QMessageBox.warning(
+                self, "Geçersiz Boyut",
+                "Windows (C:) bölümü için özel boyut giriyorsanız en az 20 GB seçin veya tüm disk için 0 bırakın.",
+            )
+            return
+
         boot_mode = "UEFI" if "UEFI" in self.boot_combo.currentText() else "LEGACY"
         opts = InstallOptions(
             source_path=Path(src_text),
@@ -301,8 +361,8 @@ class InstallTab(QWidget):
             target_disk=disk,
             boot_mode=boot_mode,
             wipe_disk=wipe,
-            existing_windows_letter=self.win_letter_edit.text().strip() or None,
-            existing_efi_letter=self.efi_letter_edit.text().strip() or None,
+            existing_windows_letter=self._extract_drive_letter(self.win_part_combo),
+            existing_efi_letter=self._extract_drive_letter(self.efi_part_combo),
             unattend=(
                 UnattendConfig(username=username, password=password)
                 if self.unattend_chk.isChecked()
@@ -310,6 +370,10 @@ class InstallTab(QWidget):
             ),
             edition_name=edition.name,
             optimize_windows11=self.optimize_win11_chk.isChecked(),
+            windows_size_mb=(win_size_gb * 1024 if wipe and win_size_gb >= 20 else None),
+            create_winre=(wipe and self.winre_chk.isChecked()),
+            portable_os=self.portable_os_chk.isChecked(),
+            export_host_drivers=self.export_drivers_chk.isChecked(),
         )
 
         self._cancel_event.clear()

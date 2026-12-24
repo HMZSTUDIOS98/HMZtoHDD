@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import string
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -139,6 +141,23 @@ def list_disks() -> list[DiskInfo]:
     return disks
 
 
+def find_offline_windows_drives() -> list[str]:
+    """Return mounted drive roots (e.g. 'W:\\') that contain an offline Windows installation."""
+    system_drive = os.environ.get("SystemDrive", "C:").upper().rstrip("\\/")
+    found: list[str] = []
+    for letter in string.ascii_uppercase:
+        drive = f"{letter}:"
+        if drive == system_drive:
+            continue
+        software_hive = Path(f"{drive}\\Windows\\System32\\config\\SOFTWARE")
+        try:
+            if software_hive.is_file():
+                found.append(f"{drive}\\")
+        except OSError:
+            continue
+    return found
+
+
 def build_diskpart_script(
     disk_number: int,
     *,
@@ -147,11 +166,16 @@ def build_diskpart_script(
     windows_letter: str = "W",
     efi_size_mb: int = 260,
     label: str = "Windows",
+    windows_size_mb: int | None = None,
+    create_winre: bool = False,
 ) -> str:
     """Generate a DiskPart script for clean UEFI/GPT or Legacy/MBR Windows layout."""
     mode = boot_mode.upper().strip()
     if mode not in ("UEFI", "LEGACY"):
         raise ValueError(f"Desteklenmeyen boot modu: {boot_mode}")
+
+    if windows_size_mb is not None and windows_size_mb < 20480:
+        raise ValueError("Windows bölümü en az 20480 MB (20 GB) olmalıdır.")
 
     if mode == "UEFI":
         lines = [
@@ -162,11 +186,40 @@ def build_diskpart_script(
             'format quick fs=fat32 label="System"',
             f"assign letter={efi_letter}",
             "create partition msr size=16",
-            "create partition primary",
-            f'format quick fs=ntfs label="{label}"',
-            f"assign letter={windows_letter}",
-            "exit",
         ]
+        if windows_size_mb is not None:
+            lines.extend([
+                f"create partition primary size={windows_size_mb}",
+                f'format quick fs=ntfs label="{label}"',
+                f"assign letter={windows_letter}",
+            ])
+            if create_winre:
+                lines.extend([
+                    "create partition primary size=650",
+                    'format quick fs=ntfs label="Recovery"',
+                    'set id="de94bba4-06d1-4d40-a16a-bfd50179d6ac"',
+                    "gpt attributes=0x8000000000000001",
+                ])
+            lines.extend([
+                "create partition primary",
+                'format quick fs=ntfs label="Data"',
+            ])
+        else:
+            lines.append("create partition primary")
+            if create_winre:
+                lines.append("shrink desired=650")
+            lines.extend([
+                f'format quick fs=ntfs label="{label}"',
+                f"assign letter={windows_letter}",
+            ])
+            if create_winre:
+                lines.extend([
+                    "create partition primary",
+                    'format quick fs=ntfs label="Recovery"',
+                    'set id="de94bba4-06d1-4d40-a16a-bfd50179d6ac"',
+                    "gpt attributes=0x8000000000000001",
+                ])
+        lines.append("exit")
     else:
         lines = [
             f"select disk {disk_number}",
@@ -176,11 +229,22 @@ def build_diskpart_script(
             'format quick fs=ntfs label="System Reserved"',
             "active",
             f"assign letter={efi_letter}",
-            "create partition primary",
-            f'format quick fs=ntfs label="{label}"',
-            f"assign letter={windows_letter}",
-            "exit",
         ]
+        if windows_size_mb is not None:
+            lines.extend([
+                f"create partition primary size={windows_size_mb}",
+                f'format quick fs=ntfs label="{label}"',
+                f"assign letter={windows_letter}",
+                "create partition primary",
+                'format quick fs=ntfs label="Data"',
+            ])
+        else:
+            lines.extend([
+                "create partition primary",
+                f'format quick fs=ntfs label="{label}"',
+                f"assign letter={windows_letter}",
+            ])
+        lines.append("exit")
     return "\n".join(lines) + "\n"
 
 
@@ -201,6 +265,8 @@ def prepare_disk_for_install(
     boot_mode: str = "UEFI",
     efi_letter: str | None = None,
     windows_letter: str | None = None,
+    windows_size_mb: int | None = None,
+    create_winre: bool = False,
     allow_system_disk: bool = False,
     on_output: Callable[[str], None] | None = None,
 ) -> tuple[str, str]:
@@ -225,6 +291,8 @@ def prepare_disk_for_install(
         boot_mode=boot_mode,
         efi_letter=efi_l,
         windows_letter=win_l,
+        windows_size_mb=windows_size_mb,
+        create_winre=create_winre,
     )
 
     with tempfile.NamedTemporaryFile(

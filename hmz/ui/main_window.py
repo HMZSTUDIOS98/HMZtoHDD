@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from hmz import __app_name__, __build__
 from hmz.core.privileges import is_admin, relaunch_as_admin
+from hmz.core.system_helpers import cleanup_stale_state
 from hmz.ui.assets import asset_path, load_icon
 from hmz.ui.widgets.about_tab import AboutTab
 from hmz.ui.widgets.install_tab import InstallTab
@@ -256,6 +257,8 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(right_panel, 1)
 
         self.nav_list.currentRowChanged.connect(self.stack.setCurrentIndex)
+        for msg in cleanup_stale_state():
+            self.console.append_log(f"[Başlangıç] {msg}")
         self.install_tab.refresh_disks()
 
     @staticmethod

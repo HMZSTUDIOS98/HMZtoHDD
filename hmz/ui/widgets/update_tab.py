@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import webbrowser
 
 from PySide6.QtWidgets import (
@@ -43,6 +44,7 @@ class UpdateTab(QWidget):
         self.console = console
         self._worker: WorkerThread | None = None
         self._last_release_url: str | None = None
+        self._downloaded_setup_path: Path | None = None
         self._update_download_active = False
         self.settings = QSettings("HMZSTUDIOS98", "HMZtoHDD")
         self._alpha_build = "-alpha" in __version__.casefold()
@@ -117,9 +119,16 @@ class UpdateTab(QWidget):
         self.notes_box.setPlaceholderText("Sürüm notları burada görünecek...")
         upd_form.addRow("Sürüm Notları:", self.notes_box)
 
+        action_row = QHBoxLayout()
         self.open_release_btn = QPushButton("İndirme Sayfasını Aç")
         self.open_release_btn.setVisible(False)
-        upd_form.addRow("", self.open_release_btn)
+        self.install_update_btn = QPushButton("İndirilen Kurulumu Çalıştır")
+        self.install_update_btn.setObjectName("PrimaryButton")
+        self.install_update_btn.setVisible(False)
+        action_row.addWidget(self.open_release_btn)
+        action_row.addWidget(self.install_update_btn)
+        action_row.addStretch(1)
+        upd_form.addRow("", action_row)
         root.addWidget(upd_group)
 
         tools_group = QGroupBox("Sistem Araçları Durumu (Windows Kurulum & ISO)")
@@ -134,6 +143,7 @@ class UpdateTab(QWidget):
 
         self.check_btn.clicked.connect(self._check_updates)
         self.open_release_btn.clicked.connect(self._open_release)
+        self.install_update_btn.clicked.connect(self._launch_downloaded_setup)
         self.refresh_tools_btn.clicked.connect(self.refresh_tools)
 
         self.refresh_tools()
@@ -209,6 +219,8 @@ class UpdateTab(QWidget):
             self.status_label.setText(f"Yeni sürüm mevcut: v{info.latest_version}")
             self.status_label.setStyleSheet("color: #86efac; font-weight: 700;")
             self._last_release_url = info.release_url
+            self._downloaded_setup_path = None
+            self.install_update_btn.setVisible(False)
             self.open_release_btn.setVisible(True)
             if info.setup_download_url:
                 self._start_update_download(info)
@@ -220,6 +232,7 @@ class UpdateTab(QWidget):
             self.status_label.setText(f"Güncelsiniz (v{info.current_version})")
             self.status_label.setStyleSheet("color: #93c5fd;")
             self.open_release_btn.setVisible(False)
+            self.install_update_btn.setVisible(False)
         self.notes_box.setPlainText(info.notes or "Sürüm notu bulunmuyor.")
         self.console.append_log(f"[Güncelleme] {self.status_label.text()}")
 
@@ -227,7 +240,9 @@ class UpdateTab(QWidget):
         self._update_download_active = True
         self.check_btn.setEnabled(False)
         self.open_release_btn.setVisible(False)
+        self.install_update_btn.setVisible(False)
         self.status_label.setText(f"v{info.latest_version} Setup indiriliyor ve SHA-256 doğrulanıyor...")
+        self.console.set_busy(f"v{info.latest_version} Setup indiriliyor...")
         def task():
             return download_update_setup(info, on_output=worker.log_line.emit)
 
@@ -239,13 +254,33 @@ class UpdateTab(QWidget):
         self._worker = worker
         worker.start()
 
-    def _on_setup_downloaded(self, setup_path) -> None:
-        self.status_label.setText(f"Güncelleme Setup hazır: {setup_path.name}; sihirbaz açılıyor...")
-        self.console.append_log(
-            "[Güncelleme] Setup doğrulandı. Önceki kurulum klasörü aynı AppId üzerinden kullanılacak."
+    def _on_setup_downloaded(self, setup_path: Path) -> None:
+        self._downloaded_setup_path = Path(setup_path)
+        self.console.set_progress(100, f"Setup indirildi: {self._downloaded_setup_path.name}")
+        self.status_label.setText(
+            f"Setup indirildi ve doğrulandı: {self._downloaded_setup_path.name} (Çalıştırmak için onay bekleniyor)"
         )
+        self.install_update_btn.setVisible(True)
+        self.open_release_btn.setVisible(bool(self._last_release_url))
+        self.console.append_log(
+            "[Güncelleme] Setup indirildi ve SHA-256 doğrulandı. Kullanıcı onayı ile başlatılacak."
+        )
+        reply = QMessageBox.question(
+            self,
+            "Güncelleme İndirildi",
+            f"Yeni kurulum paketi indirildi ve doğrulandı:\n{self._downloaded_setup_path.name}\n\n"
+            "Kurulum sihirbazı şimdi başlatılsın mı? (Uygulama kapatılıp Setup açılacaktır)",
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self._launch_downloaded_setup()
+
+    def _launch_downloaded_setup(self) -> None:
+        if not self._downloaded_setup_path or not self._downloaded_setup_path.is_file():
+            QMessageBox.warning(self, "Dosya Bulunamadı", "İndirilen kurulum dosyası bulunamadı. Lütfen yeniden denetleyin.")
+            self.install_update_btn.setVisible(False)
+            return
         try:
-            launch_update_setup(setup_path)
+            launch_update_setup(self._downloaded_setup_path)
         except Exception as exc:
             self.status_label.setText(f"Setup başlatılamadı: {exc}")
             self.console.append_log(f"[Güncelleme Hatası] {exc}")
@@ -254,6 +289,7 @@ class UpdateTab(QWidget):
         QApplication.quit()
 
     def _on_setup_download_error(self, message: str) -> None:
+        self.console.set_progress(0, "Güncelleme indirilemedi")
         self.status_label.setText(f"Setup indirilemedi/doğrulanamadı: {message}")
         self.status_label.setStyleSheet("color: #fca5a5;")
         self.open_release_btn.setVisible(True)

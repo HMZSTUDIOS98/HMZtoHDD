@@ -21,10 +21,12 @@ from PySide6.QtWidgets import (
 from hmz.core.repair_manager import (
     RepairImage,
     inspect_repair_source,
+    repair_boot_bcd,
     repair_windows,
     scan_repair_target,
     validate_repair_source,
 )
+from hmz.core.system_helpers import detect_offline_windows_drives
 from hmz.ui.widgets.log_console import LogConsole, WorkerThread
 
 
@@ -53,10 +55,13 @@ class RepairTab(QWidget):
         self.target_mode.addItem("Başka diskteki çevrimdışı Windows", "offline")
         target_form.addRow("Hedef:", self.target_mode)
         drive_row = QHBoxLayout()
-        self.drive_edit = QLineEdit()
-        self.drive_edit.setPlaceholderText("Örn: W:\\ (Windows bölümünün sürücü harfi)")
-        self.drive_browse_btn = QPushButton("Windows Klasörü Seç")
-        drive_row.addWidget(self.drive_edit, 1)
+        self.drive_combo = QComboBox()
+        self.drive_combo.setEditable(True)
+        self.drive_combo.setPlaceholderText("Örn: W:\\ (Windows bölümünün sürücü harfi)")
+        self.drive_refresh_btn = QPushButton("Algıla")
+        self.drive_browse_btn = QPushButton("Klasör Seç")
+        drive_row.addWidget(self.drive_combo, 1)
+        drive_row.addWidget(self.drive_refresh_btn)
         drive_row.addWidget(self.drive_browse_btn)
         target_form.addRow("Çevrimdışı Windows:", drive_row)
         self.target_summary = QLabel("Hedef henüz taranmadı.")
@@ -97,18 +102,46 @@ class RepairTab(QWidget):
         self.repair_btn.setObjectName("PrimaryButton")
         self.repair_btn.setEnabled(False)
         root.addWidget(self.repair_btn)
+
+        bcd_group = QGroupBox("3. Hızlı Önyükleme (BCD / EFI) Onarımı")
+        bcd_form = QFormLayout(bcd_group)
+        bcd_row = QHBoxLayout()
+        self.bcd_efi_edit = QLineEdit()
+        self.bcd_efi_edit.setPlaceholderText("EFI/Boot harfi (isteğe bağlı, ör. S)")
+        self.bcd_efi_edit.setMaxLength(3)
+        self.bcd_fw_combo = QComboBox()
+        self.bcd_fw_combo.addItems(["UEFI", "BIOS", "ALL"])
+        self.bcd_repair_btn = QPushButton("Önyüklemeyi (BCD) Onar")
+        bcd_row.addWidget(self.bcd_efi_edit, 1)
+        bcd_row.addWidget(self.bcd_fw_combo)
+        bcd_row.addWidget(self.bcd_repair_btn)
+        bcd_form.addRow("EFI/Boot Hedefi:", bcd_row)
+        root.addWidget(bcd_group)
         root.addStretch(1)
 
         self.target_mode.currentIndexChanged.connect(self._mode_changed)
+        self.drive_refresh_btn.clicked.connect(self._refresh_offline_drives)
         self.drive_browse_btn.clicked.connect(self._pick_drive)
         self.source_browse_btn.clicked.connect(self._pick_source)
         self.source_scan_btn.clicked.connect(self._scan_source)
         self.scan_btn.clicked.connect(self._scan_target)
         self.repair_btn.clicked.connect(self._start_repair)
+        self.bcd_repair_btn.clicked.connect(self._start_bcd_repair)
+        self._refresh_offline_drives()
+        self._mode_changed()
+
+    def _refresh_offline_drives(self) -> None:
+        current = self.drive_combo.currentText().strip()
+        self.drive_combo.clear()
+        for drv in detect_offline_windows_drives():
+            self.drive_combo.addItem(drv)
+        if current:
+            self.drive_combo.setCurrentText(current)
 
     def _mode_changed(self) -> None:
         offline = self.target_mode.currentData() == "offline"
-        self.drive_edit.setEnabled(offline)
+        self.drive_combo.setEnabled(offline)
+        self.drive_refresh_btn.setEnabled(offline)
         self.drive_browse_btn.setEnabled(offline)
         self._target_info = None
         self.repair_btn.setEnabled(False)
@@ -120,7 +153,7 @@ class RepairTab(QWidget):
     def _target_drive(self) -> str | None:
         if self.target_mode.currentData() == "online":
             return None
-        drive = self.drive_edit.text().strip()
+        drive = self.drive_combo.currentText().strip()
         if not drive:
             QMessageBox.warning(self, "Windows sürücüsü gerekli", "Çevrimdışı Windows'un sürücü harfini seçin.")
             return ""
@@ -129,7 +162,7 @@ class RepairTab(QWidget):
     def _pick_drive(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Çevrimdışı Windows'un kök klasörünü seçin")
         if path:
-            self.drive_edit.setText(path)
+            self.drive_combo.setCurrentText(path)
 
     def _pick_source(self) -> bool:
         path, _ = QFileDialog.getOpenFileName(
@@ -262,7 +295,7 @@ class RepairTab(QWidget):
             return
         self.repair_btn.setEnabled(False)
         self.scan_btn.setEnabled(False)
-        self.console.set_progress(10, "DISM onarımı başlıyor...")
+        self.console.set_busy("DISM ve SFC onarımı sürüyor...")
 
         def task() -> None:
             repair_windows(
@@ -303,6 +336,39 @@ class RepairTab(QWidget):
                 QMessageBox.warning(self, "Onarım kaynağı gerekli", message.partition("\n")[2])
             return
         self._on_error(message)
+
+    def _start_bcd_repair(self) -> None:
+        drive = self.drive_combo.currentText().strip()
+        if not drive:
+            QMessageBox.warning(
+                self, "Çevrimdışı Sürücü Gerekli",
+                "Önyükleme (BCD) onarımı için yukarıdan çevrimdışı Windows sürücüsünü seçin.",
+            )
+            return
+        efi = self.bcd_efi_edit.text().strip() or None
+        fw = self.bcd_fw_combo.currentText()
+        if QMessageBox.question(
+            self,
+            "Önyükleme (BCD) Onarımı",
+            f"{drive} Windows kurulumu için BCDBoot ({fw}) çalıştırılacak.\nDevam edilsin mi?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.bcd_repair_btn.setEnabled(False)
+        self.console.set_busy("BCD önyükleme dosyaları onarılıyor...")
+
+        def task() -> None:
+            repair_boot_bcd(drive, efi_drive=efi, firmware=fw, on_output=worker.log_line.emit)
+
+        worker = WorkerThread(task)
+        worker.log_line.connect(self.console.append_log)
+        worker.finished_ok.connect(lambda _: (
+            self.console.set_progress(100, "BCD onarımı tamamlandı."),
+            QMessageBox.information(self, "Tamamlandı", "Önyükleme (BCD) onarımı tamamlandı!"),
+        ))
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(lambda: self.bcd_repair_btn.setEnabled(True))
+        self._worker = worker
+        worker.start()
 
     def _on_error(self, message: str) -> None:
         self.console.append_log(f"[HATA] {message}")

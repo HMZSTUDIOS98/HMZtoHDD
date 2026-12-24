@@ -2,7 +2,7 @@
 
 Ücretsiz ve açık kaynaklı HMZtoHDD; Windows kurulumu, ISO düzenleme ve çevrimdışı sistem özelleştirme aracıdır. Pencere başlığı **HMZtoHDD** olarak ayarlanmıştır. Proje `Python 3.13` ve `PySide6` kullanır.
 
-Uygulama sürümü `5.0.6485-alpha`; proje içindeki NT sürüm şeması `NT 5.0 • Build 6485 Alpha` olarak kalır.
+Uygulama sürümü `5.0.7000-alpha`; proje içindeki NT sürüm şeması `NT 5.0 • Build 7000 Alpha` olarak kalır.
 
 ## Özellikler
 - **HDD / SSD'ye Direkt Kurulum:** USB/DVD olmadan `.iso`, `install.wim` veya `install.esd` dosyasından doğrudan hedef diske/bölüme Windows kurulumu (`DiskPart` + `DISM` + `BCDBoot`). Varsayılan olarak Windows ilk açılışta bölge/klavye ve hesap kurulum ekranlarını gösterir; isteğe bağlı katılımsız mod bu ekranları atlayıp yerel kullanıcı/parola oluşturur. İsteğe bağlı Windows 11 profili yalnızca tanınan tüketici uygulamalarını ve iki tanılama hizmetini hedefler. Aktif sistem/önyükleme diski hedef olarak reddedilir; mevcut bölüm modunda sürücü harflerinin seçili diskte olduğu, dosya sistemleri ve disk kimliği işlem öncesinde doğrulanır.
@@ -61,15 +61,15 @@ Tarama sonrasında **Güvenli Profil** veya **Kapsamlı Profil** seçilebilir. K
   ```powershell
   .\build_setup.ps1
   ```
-  Script uygulama paketini `dist\HMZtoHDD` dizininden alır ve Inno Setup 6/7 `ISCC.exe` ile HMZtoHDD markalı tek dosyalı Setup üretir. Yeni kurulumlar `Program Files\HMZtoHDD` içine yapılır; aynı AppId ile kurulu mevcut sürümler yükseltmede kendi dizininde kalır. [`installer\HMZtoHDD.iss`](installer/HMZtoHDD.iss) ikon ve banner kaynaklarını Setup.exe içine derler. Çıktılar: `releases\HMZtoHDD-v5.0.6485-alpha-Setup.exe`, onun `.sha256` checksum varlığı ve root'taki `release_catalog.json`.
+  Script uygulama paketini `dist\HMZtoHDD` dizininden alır ve Inno Setup 6/7 `ISCC.exe` ile HMZtoHDD markalı tek dosyalı Setup üretir. Yeni kurulumlar `Program Files\HMZtoHDD` içine yapılır; aynı AppId ile kurulu mevcut sürümler yükseltmede kendi dizininde kalır. [`installer\HMZtoHDD.iss`](installer/HMZtoHDD.iss) ikon ve banner kaynaklarını Setup.exe içine derler. Çıktılar: `releases\HMZtoHDD-v5.0.7000-alpha-Setup.exe`, onun `.sha256` checksum varlığı ve root'taki `release_catalog.json`.
 
 ### GitHub Release hazırlama
 - `build_setup.ps1` sürüm etiketini `.iss` dosyasından okur, Release özellik kataloğunu CHANGELOG bölümünden üretir ve Setup SHA-256 checksum dosyasını oluşturur.
-- Alpha etiketi `v5.0.6485-alpha` ile normal GitHub Release olarak yayımlanmalı; **Pre-release** kutusunu Beta sürümleri için kullanın. `releases` içinden `HMZtoHDD-v5.0.6485-alpha-Setup.exe`, `HMZtoHDD-v5.0.6485-alpha-Setup.exe.sha256` ve `release_catalog.json` dosyalarını Release varlığı olarak ekleyin. `release_catalog.json` proje kökünde de sürüm kataloğu olarak tutulur.
+- Alpha etiketi `v5.0.7000-alpha` ile normal GitHub Release olarak yayımlanmalı; **Pre-release** kutusunu Beta sürümleri için kullanın. `releases` içinden `HMZtoHDD-v5.0.7000-alpha-Setup.exe`, `HMZtoHDD-v5.0.7000-alpha-Setup.exe.sha256` ve `release_catalog.json` dosyalarını Release varlığı olarak ekleyin. `release_catalog.json` proje kökünde de sürüm kataloğu olarak tutulur.
 - Update sekmesinde yeni sürüm bulunduğunda uygulama bu iki varlığı kullanarak Setup'ı doğrular ve açar. Aynı `AppId` ile daha eski HMZtoHDD kurulumu varsa Inno Setup önceki dizini kullanır; bu makinede kayıtlı ilk kurulum yolu `D:\HMZtoHDD`.
 - Otomatik indirme/Setup açma ve kurulumun eski dizini koruduğu akış, Release yayımlandıktan sonra uçtan uca test edilecek.
 
-> Bu geliştirme sürümünün etiketi `5.0.6485-alpha` biçimindedir.
+> Bu geliştirme sürümünün etiketi `5.0.7000-alpha` biçimindedir.
 
 ## Güvenlik Notu
 

@@ -23,7 +23,7 @@ from hmz.core.offline_editor import _validated_offline_windows_drive
 from hmz.core.runner import run_command
 
 CATALOG_ROOT = "https://www.catalog.update.microsoft.com"
-CATALOG_AGENT = "HMZtoHDD/5.0.6485-alpha"
+CATALOG_AGENT = "HMZtoHDD/5.0.7000-alpha"
 
 
 @dataclass(frozen=True)
