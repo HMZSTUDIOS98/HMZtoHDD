@@ -1,10 +1,12 @@
-"""Update & System Tools status tab."""
+"""Update & System Tools status tab with Markdown release notes, live download speed, and TOCTOU-safe launch."""
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 import webbrowser
 
+from PySide6.QtCore import QEvent, QSettings, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -14,14 +16,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import QEvent, QSettings, Qt
 
 from hmz import __version__
+from hmz.core.system_helpers import format_mb
 from hmz.core.updater import (
     DEFAULT_UPDATE_URL,
     UpdateInfo,
@@ -37,14 +39,18 @@ BETA_TARGET_DATE = "15 Ocak 2027"
 
 
 class UpdateTab(QWidget):
-    """Tab for checking application updates and inspecting system deployment tools."""
+    """Tab for checking application updates (with Markdown release notes) and inspecting system tools."""
+
+    _dl_progress = Signal(int, int, float)
 
     def __init__(self, console: LogConsole, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.console = console
         self._worker: WorkerThread | None = None
+        self._cancel_event = threading.Event()
         self._last_release_url: str | None = None
         self._downloaded_setup_path: Path | None = None
+        self._downloaded_setup_sha256: str | None = None
         self._update_download_active = False
         self.settings = QSettings("HMZSTUDIOS98", "HMZtoHDD")
         self._alpha_build = "-alpha" in __version__.casefold()
@@ -55,7 +61,7 @@ class UpdateTab(QWidget):
         root = QVBoxLayout(self)
         root.setSpacing(12)
 
-        upd_group = QGroupBox("Uygulama Güncellemesi")
+        upd_group = QGroupBox("Uygulama Güncellemesi (Resmi HMZtoHDD GitHub Releases)")
         upd_form = QFormLayout(upd_group)
 
         self.cur_ver_label = QLabel(f"v{__version__}")
@@ -70,9 +76,7 @@ class UpdateTab(QWidget):
                 "Takvimleri aç: kutu Alpha aşamasında kilitli. Tıklayıp çıkış planını gör."
             )
         else:
-            beta_tooltip = (
-                "Açıkken Alpha ve Beta ön sürümleri kararlı sürümden önce gösterilir."
-            )
+            beta_tooltip = "Açıkken Alpha ve Beta ön sürümleri kararlı sürümden önce gösterilir."
         self.beta_updates_check.setToolTip(beta_tooltip)
         self.beta_updates_check.setChecked(
             False if self._alpha_build else
@@ -93,10 +97,7 @@ class UpdateTab(QWidget):
         beta_row_layout.addWidget(self.beta_info_label)
         beta_row.setToolTip(beta_tooltip)
         if self._alpha_build:
-            # Let the enabled row receive hover events while the checkbox is locked.
-            self.beta_updates_check.setAttribute(
-                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
-            )
+            self.beta_updates_check.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             beta_row.setCursor(Qt.CursorShape.PointingHandCursor)
             beta_row.installEventFilter(self)
         self.beta_row = beta_row
@@ -104,20 +105,26 @@ class UpdateTab(QWidget):
 
         url_row = QHBoxLayout()
         self.url_edit = QLineEdit(DEFAULT_UPDATE_URL)
+        self.url_edit.setReadOnly(True)
+        self.url_edit.setToolTip("Güvenlik nedeniyle güncelleme kaynağı resmi HMZtoHDD GitHub deposuna kilitlidir.")
         self.check_btn = QPushButton(load_icon("icons/nav_update.png"), "Güncellemeleri Denetle")
         self.check_btn.setObjectName("PrimaryButton")
         url_row.addWidget(self.url_edit, 1)
         url_row.addWidget(self.check_btn)
-        upd_form.addRow("Sürüm API URL:", url_row)
+        upd_form.addRow("Resmi Sürüm API:", url_row)
 
         self.status_label = QLabel("Henüz kontrol edilmedi.")
+        self.status_label.setWordWrap(True)
         upd_form.addRow("Durum:", self.status_label)
 
-        self.notes_box = QPlainTextEdit()
+        # Markdown-rendered Release Notes viewer
+        self.notes_box = QTextBrowser()
         self.notes_box.setReadOnly(True)
-        self.notes_box.setMaximumHeight(110)
-        self.notes_box.setPlaceholderText("Sürüm notları burada görünecek...")
-        upd_form.addRow("Sürüm Notları:", self.notes_box)
+        self.notes_box.setOpenExternalLinks(True)
+        self.notes_box.setMinimumHeight(140)
+        self.notes_box.setMaximumHeight(240)
+        self.notes_box.setMarkdown("*Sürüm notları (Markdown) denetim sonrasında burada görünecek...*")
+        upd_form.addRow("Sürüm Notları (.md):", self.notes_box)
 
         action_row = QHBoxLayout()
         self.open_release_btn = QPushButton("İndirme Sayfasını Aç")
@@ -131,7 +138,7 @@ class UpdateTab(QWidget):
         upd_form.addRow("", action_row)
         root.addWidget(upd_group)
 
-        tools_group = QGroupBox("Sistem Araçları Durumu (Windows Kurulum & ISO)")
+        tools_group = QGroupBox("Sistem Araçları Durumu (Windows Kurulum, Disk & ISO)")
         tools_layout = QVBoxLayout(tools_group)
         self.tools_form = QFormLayout()
         tools_layout.addLayout(self.tools_form)
@@ -141,6 +148,7 @@ class UpdateTab(QWidget):
         root.addWidget(tools_group)
         root.addStretch(1)
 
+        self._dl_progress.connect(self._on_download_progress)
         self.check_btn.clicked.connect(self._check_updates)
         self.open_release_btn.clicked.connect(self._open_release)
         self.install_update_btn.clicked.connect(self._launch_downloaded_setup)
@@ -159,11 +167,10 @@ class UpdateTab(QWidget):
             self.tools_form.addRow(f"{name}:", lbl)
 
     def _check_updates(self) -> None:
-        url = self.url_edit.text().strip()
-        if not url:
-            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen geçerli bir sürüm URL'si girin.")
+        if self._worker is not None and self._worker.isRunning():
             return
-
+        url = DEFAULT_UPDATE_URL
+        self.url_edit.setText(url)
         self.check_btn.setEnabled(False)
         self.status_label.setText("Güncellemeler denetleniyor...")
         self.console.append_log(f"[Güncelleme] Kontrol ediliyor: {url}")
@@ -171,9 +178,7 @@ class UpdateTab(QWidget):
         worker = WorkerThread(
             check_for_updates,
             url,
-            include_prereleases=(
-                self._development_build or self.beta_updates_check.isChecked()
-            ),
+            include_prereleases=(self._development_build or self.beta_updates_check.isChecked()),
         )
         worker.finished_ok.connect(self._on_update_result)
         worker.failed.connect(self._on_update_error)
@@ -215,11 +220,17 @@ class UpdateTab(QWidget):
         QMessageBox.information(self, "BETAAA NE ZAMAN GELİYOR?!", detail)
 
     def _on_update_result(self, info: UpdateInfo) -> None:
+        if info.notes:
+            self.notes_box.setMarkdown(info.notes)
+        else:
+            self.notes_box.setMarkdown("*Bu sürüm için sürüm notu bulunmuyor.*")
+
         if info.has_update:
             self.status_label.setText(f"Yeni sürüm mevcut: v{info.latest_version}")
             self.status_label.setStyleSheet("color: #86efac; font-weight: 700;")
             self._last_release_url = info.release_url
             self._downloaded_setup_path = None
+            self._downloaded_setup_sha256 = None
             self.install_update_btn.setVisible(False)
             self.open_release_btn.setVisible(True)
             if info.setup_download_url:
@@ -233,18 +244,25 @@ class UpdateTab(QWidget):
             self.status_label.setStyleSheet("color: #93c5fd;")
             self.open_release_btn.setVisible(False)
             self.install_update_btn.setVisible(False)
-        self.notes_box.setPlainText(info.notes or "Sürüm notu bulunmuyor.")
         self.console.append_log(f"[Güncelleme] {self.status_label.text()}")
 
     def _start_update_download(self, info: UpdateInfo) -> None:
         self._update_download_active = True
+        self._cancel_event.clear()
         self.check_btn.setEnabled(False)
         self.open_release_btn.setVisible(False)
         self.install_update_btn.setVisible(False)
         self.status_label.setText(f"v{info.latest_version} Setup indiriliyor ve SHA-256 doğrulanıyor...")
-        self.console.set_busy(f"v{info.latest_version} Setup indiriliyor...")
+        self.console.set_cancel_handler(self._cancel_event.set)
+        self.console.set_progress(0, f"v{info.latest_version} Setup indiriliyor...")
+
         def task():
-            return download_update_setup(info, on_output=worker.log_line.emit)
+            return download_update_setup(
+                info,
+                on_output=worker.log_line.emit,
+                on_progress=lambda dl, tot, spd: self._dl_progress.emit(dl, tot, spd),
+                cancel_event=self._cancel_event,
+            )
 
         worker = WorkerThread(task)
         worker.log_line.connect(self.console.append_log)
@@ -254,11 +272,25 @@ class UpdateTab(QWidget):
         self._worker = worker
         worker.start()
 
-    def _on_setup_downloaded(self, setup_path: Path) -> None:
+    def _on_download_progress(self, downloaded: int, total: int, speed_bps: float) -> None:
+        speed_mb = speed_bps / (1024 * 1024)
+        if total > 0:
+            pct = min(100.0, (downloaded / total) * 100.0)
+            msg = f"İndiriliyor: {format_mb(downloaded)} / {format_mb(total)} (%{pct:.0f}, {speed_mb:.1f} MB/s)"
+            self.console.set_progress(pct, msg)
+            self.status_label.setText(msg)
+        else:
+            msg = f"İndiriliyor: {format_mb(downloaded)} ({speed_mb:.1f} MB/s)"
+            self.console.set_busy(msg)
+            self.status_label.setText(msg)
+
+    def _on_setup_downloaded(self, result: tuple[Path, str]) -> None:
+        setup_path, verified_sha256 = result
         self._downloaded_setup_path = Path(setup_path)
-        self.console.set_progress(100, f"Setup indirildi: {self._downloaded_setup_path.name}")
+        self._downloaded_setup_sha256 = verified_sha256
+        self.console.set_progress(100, f"Setup doğrulandı: {self._downloaded_setup_path.name}")
         self.status_label.setText(
-            f"Setup indirildi ve doğrulandı: {self._downloaded_setup_path.name} (Çalıştırmak için onay bekleniyor)"
+            f"Setup indirildi ve SHA-256 doğrulandı: {self._downloaded_setup_path.name} (Çalıştırmak için onay bekleniyor)"
         )
         self.install_update_btn.setVisible(True)
         self.open_release_btn.setVisible(bool(self._last_release_url))
@@ -268,7 +300,7 @@ class UpdateTab(QWidget):
         reply = QMessageBox.question(
             self,
             "Güncelleme İndirildi",
-            f"Yeni kurulum paketi indirildi ve doğrulandı:\n{self._downloaded_setup_path.name}\n\n"
+            f"Yeni kurulum paketi indirildi ve SHA-256 ile doğrulandı:\n{self._downloaded_setup_path.name}\n\n"
             "Kurulum sihirbazı şimdi başlatılsın mı? (Uygulama kapatılıp Setup açılacaktır)",
         )
         if reply == QMessageBox.StandardButton.Yes:
@@ -280,7 +312,10 @@ class UpdateTab(QWidget):
             self.install_update_btn.setVisible(False)
             return
         try:
-            launch_update_setup(self._downloaded_setup_path)
+            launch_update_setup(
+                self._downloaded_setup_path,
+                expected_sha256=self._downloaded_setup_sha256,
+            )
         except Exception as exc:
             self.status_label.setText(f"Setup başlatılamadı: {exc}")
             self.console.append_log(f"[Güncelleme Hatası] {exc}")
@@ -302,6 +337,7 @@ class UpdateTab(QWidget):
 
     def _on_setup_download_finished(self) -> None:
         self._update_download_active = False
+        self.console.set_cancel_handler(None)
         self.check_btn.setEnabled(True)
 
     def _on_update_error(self, msg: str) -> None:

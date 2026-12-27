@@ -1,26 +1,30 @@
-"""Application update checker and system deployment tool readiness check."""
+"""Application update checker, repo-locked verified Setup downloader, and system tool readiness check."""
 
 from __future__ import annotations
 
-import json
+import ctypes
+from ctypes import wintypes
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-import ctypes
-from ctypes import wintypes
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from hmz import __version__
 from hmz.core.iso_manager import find_iso_builder
 
 DEFAULT_UPDATE_URL = "https://api.github.com/repos/HMZSTUDIOS98/HMZtoHDD/releases"
+TRUSTED_RELEASE_DOWNLOAD_PREFIX = "https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/"
 _SEMVER_RE = re.compile(
     r"[vV]?(?P<core>\d+(?:\.\d+)*)(?:-(?P<pre>[0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?"
 )
@@ -59,7 +63,6 @@ def _version_key(version_str: str) -> tuple[tuple[int, ...], int, tuple[tuple[in
         core = tuple(int(part) for part in match.group("core").split("."))
         prerelease = match.group("pre")
 
-    # SemVer ignores trailing zero components for ordering (5.0.1 == 5.0.1.0).
     core = core or (0,)
     while len(core) > 1 and core[-1] == 0:
         core = core[:-1]
@@ -82,9 +85,6 @@ def _release_version(release: dict[str, object]) -> str | None:
     if tag and _SEMVER_RE.fullmatch(tag):
         return tag
 
-    # GitHub releases may be created with a generic tag (for example ``Release``).
-    # Use a version in the release title as a fallback so existing releases remain
-    # checkable, while future tags should still use vX.Y.Z-channel explicitly.
     title = str(release.get("name") or "")
     match = re.search(r"(?i)\bv?(\d+(?:\.\d+)*)(?:[- ]?(alpha|beta|rc)(?:[.-]?(\d+))?)?", title)
     if not match:
@@ -103,6 +103,11 @@ def _release_version(release: dict[str, object]) -> str | None:
 def _is_prerelease(release: dict[str, object], version: str) -> bool:
     """Treat GitHub-marked prereleases and channel-suffixed tags as prereleases."""
     return bool(release.get("prerelease")) or _version_key(version)[1] == 0
+
+
+def _is_trusted_repo_asset_url(url: str) -> bool:
+    """Only allow Setup/checksum download URLs from the official HMZSTUDIOS98/HMZtoHDD repository."""
+    return url.startswith(TRUSTED_RELEASE_DOWNLOAD_PREFIX)
 
 
 def _release_setup_asset(release: dict[str, object], version: str) -> tuple[str, str, int, str, str]:
@@ -126,20 +131,25 @@ def _release_setup_asset(release: dict[str, object], version: str) -> tuple[str,
     digest = digest_match.group(1).lower() if digest_match else ""
     checksum = asset_by_name.get(f"{name}.sha256".casefold())
     checksum_url = str(checksum.get("browser_download_url", "")) if checksum else ""
-    if not url.startswith("https://github.com/"):
+    if not _is_trusted_repo_asset_url(url):
         return "", "", 0, "", ""
+    if checksum_url and not _is_trusted_repo_asset_url(checksum_url):
+        checksum_url = ""
     return name, url, size, digest, checksum_url
 
 
 def _trusted_github_download(url: str) -> bool:
-    host = urllib.parse.urlparse(url).hostname or ""
-    return host.casefold() in {
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.casefold() != "https":
+        return False
+    host = (parsed.hostname or "").casefold()
+    return host in {
         "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
     }
 
 
 def _download_bytes(url: str, *, user_agent: str, timeout: float = 45.0) -> bytes:
-    if not _trusted_github_download(url):
+    if not _is_trusted_repo_asset_url(url):
         raise RuntimeError("Release beklenmeyen bir indirme sunucusu döndürdü.")
     request = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "application/octet-stream"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -148,12 +158,30 @@ def _download_bytes(url: str, *, user_agent: str, timeout: float = 45.0) -> byte
         return response.read()
 
 
-def download_update_setup(info: UpdateInfo, *, on_output=None) -> Path:
-    """Download the matching GitHub Setup asset and verify its SHA-256 before saving."""
-    if not info.setup_asset_name or not info.setup_download_url:
-        raise RuntimeError("Bu Release için sürümle eşleşen HMZtoHDD Setup dosyası eklenmemiş.")
-    if Path(info.setup_asset_name).name != info.setup_asset_name or not info.setup_asset_name.casefold().endswith(".exe"):
-        raise RuntimeError("Release Setup dosyasının adı güvenli değil.")
+def verify_setup_file(setup_path: Path, expected_sha256: str) -> str:
+    """Verify MZ header and SHA-256 hash of a Setup EXE on disk (prevents TOCTOU tampering)."""
+    if not setup_path.is_file() or setup_path.suffix.casefold() != ".exe":
+        raise FileNotFoundError(f"Güncelleme Setup dosyası bulunamadı: {setup_path}")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256.casefold()):
+        raise ValueError("Geçerli bir SHA-256 doğrulama özeti sağlanmadı.")
+    digest = hashlib.sha256()
+    with setup_path.open("rb") as stream:
+        header = stream.read(2)
+        if header != b"MZ":
+            raise RuntimeError("Setup dosyası geçerli bir Windows çalıştırılabilir (MZ) dosyası değil.")
+        digest.update(header)
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    actual = digest.hexdigest().lower()
+    if actual != expected_sha256.lower():
+        raise RuntimeError(
+            "Setup dosyasının SHA-256 doğrulaması başarısız! Dosya indirme sonrasında değiştirilmiş veya bozulmuş olabilir."
+        )
+    return actual
+
+
+def resolve_expected_setup_sha256(info: UpdateInfo) -> str:
+    """Obtain the authoritative 64-hex SHA-256 hash from release metadata or `.sha256` asset."""
     expected_hash = info.setup_sha256
     if not expected_hash and info.checksum_download_url:
         checksum_text = _download_bytes(
@@ -165,11 +193,48 @@ def download_update_setup(info: UpdateInfo, *, on_output=None) -> Path:
             expected_hash = match.group(1).lower()
     if not re.fullmatch(r"[a-f0-9]{64}", expected_hash.casefold()):
         raise RuntimeError("Setup için SHA-256 doğrulaması yok. Release'e Setup .sha256 dosyasını da ekleyin.")
+    return expected_hash.lower()
+
+
+def download_update_setup(
+    info: UpdateInfo,
+    *,
+    on_output: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[Path, str]:
+    """Download (or reuse verified cached) GitHub Setup asset and return `(setup_path, verified_sha256)`."""
+    if not info.setup_asset_name or not info.setup_download_url:
+        raise RuntimeError("Bu Release için sürümle eşleşen HMZtoHDD Setup dosyası eklenmemiş.")
+    if not _is_trusted_repo_asset_url(info.setup_download_url):
+        raise RuntimeError("Güvenlik engeli: Setup indirme bağlantısı resmi HMZtoHDD GitHub deposuna ait değil.")
+    if Path(info.setup_asset_name).name != info.setup_asset_name or not info.setup_asset_name.casefold().endswith(".exe"):
+        raise RuntimeError("Release Setup dosyasının adı güvenli değil.")
+
+    expected_hash = resolve_expected_setup_sha256(info)
 
     local_app_data = os.environ.get("LOCALAPPDATA")
-    destination_root = Path(local_app_data) / "HMZtoHDD" / "updates" if local_app_data else Path(tempfile.gettempdir()) / "HMZtoHDD" / "updates"
+    destination_root = (
+        Path(local_app_data) / "HMZtoHDD" / "updates"
+        if local_app_data
+        else Path(tempfile.gettempdir()) / "HMZtoHDD" / "updates"
+    )
     destination_root.mkdir(parents=True, exist_ok=True)
     destination = destination_root / info.setup_asset_name
+
+    # Reuse already-downloaded Setup if its SHA-256 still matches exactly
+    if destination.is_file():
+        try:
+            verify_setup_file(destination, expected_hash)
+            size = destination.stat().st_size
+            if on_progress:
+                on_progress(size, size, 0.0)
+            if on_output:
+                on_output(f"[Güncelleme] Önbellekteki Setup SHA-256 ile doğrulandı (yeniden indirilmedi): {destination.name}")
+            return destination, expected_hash
+        except Exception:
+            destination.unlink(missing_ok=True)
+
     partial = destination.with_name(destination.name + ".download")
     if on_output:
         on_output(f"[Güncelleme] Setup indiriliyor ve doğrulanıyor: {info.setup_asset_name}")
@@ -179,20 +244,25 @@ def download_update_setup(info: UpdateInfo, *, on_output=None) -> Path:
     )
     digest = hashlib.sha256()
     downloaded = 0
+    started = time.monotonic()
     try:
-        if not _trusted_github_download(info.setup_download_url):
-            raise RuntimeError("Release beklenmeyen bir indirme sunucusu döndürdü.")
         with urllib.request.urlopen(request, timeout=90) as response, partial.open("wb") as output:
             if not _trusted_github_download(response.geturl()):
                 raise RuntimeError("İndirme GitHub dışındaki bir adrese yönlendirildi.")
-            while block := response.read(1024 * 1024):
+            total = info.setup_size or int(response.headers.get("Content-Length") or 0)
+            while block := response.read(256 * 1024):
+                if cancel_event and cancel_event.is_set():
+                    raise RuntimeError("Güncelleme indirmesi kullanıcı tarafından iptal edildi.")
                 output.write(block)
                 digest.update(block)
                 downloaded += len(block)
+                if on_progress:
+                    elapsed = max(0.05, time.monotonic() - started)
+                    on_progress(downloaded, total, downloaded / elapsed)
         if info.setup_size and downloaded != info.setup_size:
             raise RuntimeError(f"Setup dosyasının boyutu beklenenden farklı ({downloaded} / {info.setup_size} bayt).")
-        actual_hash = digest.hexdigest()
-        if actual_hash.casefold() != expected_hash.casefold():
+        actual_hash = digest.hexdigest().lower()
+        if actual_hash != expected_hash:
             raise RuntimeError("İndirilen Setup dosyasının SHA-256 doğrulaması başarısız.")
         with partial.open("rb") as stream:
             if stream.read(2) != b"MZ":
@@ -204,14 +274,17 @@ def download_update_setup(info: UpdateInfo, *, on_output=None) -> Path:
     if on_output:
         on_output(f"[Güncelleme] SHA-256 doğrulandı: {actual_hash}")
         on_output(f"[Güncelleme] Setup hazır: {destination}")
-    return destination
+    return destination, expected_hash
 
 
-def launch_update_setup(setup_path: str | Path) -> None:
-    """Start the verified Setup elevated in automatic in-place update mode."""
+def launch_update_setup(setup_path: str | Path, *, expected_sha256: str | None = None) -> None:
+    """Re-verify SHA-256 (if provided) and start the verified Setup elevated in automatic in-place update mode."""
     setup = Path(setup_path).resolve()
     if not setup.is_file() or setup.suffix.casefold() != ".exe":
         raise FileNotFoundError(f"Güncelleme Setup dosyası bulunamadı: {setup}")
+    if expected_sha256 is not None:
+        verify_setup_file(setup, expected_sha256)
+
     if os.name == "nt":
         shell32 = ctypes.WinDLL("shell32", use_last_error=True)
         shell_execute = shell32.ShellExecuteW
@@ -251,8 +324,11 @@ def check_for_updates(
     timeout: float = 8.0,
     include_prereleases: bool = _version_key(__version__)[1] == 0,
 ) -> UpdateInfo:
-    """Fetch release JSON and optionally include Alpha/Beta prereleases."""
-    # Development builds must always see releases marked as prereleases.
+    """Fetch release JSON from the official HMZtoHDD GitHub repository and check SemVer updates."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.casefold() != "https" or (parsed.hostname or "").casefold() != "api.github.com":
+        raise RuntimeError("Güvenlik engeli: Güncelleme kontrolü yalnızca resmi GitHub API (https://api.github.com) üzerinden yapılabilir.")
+
     include_prereleases = include_prereleases or _version_key(__version__)[1] == 0
     req = urllib.request.Request(
         url,
@@ -274,10 +350,6 @@ def check_for_updates(
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Sunucuya bağlanılamadı: {exc.reason}") from exc
 
-    # GitHub's collection endpoint can briefly omit a newly published release
-    # even though /releases/latest already serves it. Merge that endpoint into
-    # the collection so the updater can see a fresh Latest release immediately.
-    # Keep custom endpoints untouched unless they use the standard Releases URL.
     if isinstance(data, list):
         published_releases = [
             item for item in data if isinstance(item, dict) and not item.get("draft")
@@ -303,8 +375,6 @@ def check_for_updates(
                     if not any(str(item.get("tag_name", "")).casefold() == latest_tag for item in published_releases):
                         published_releases.append(latest_release)
             except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError):
-                # The collection response still contains usable releases; a
-                # temporary failure of the supplementary endpoint is non-fatal.
                 pass
         releases = [
             (item, version)
@@ -315,8 +385,8 @@ def check_for_updates(
         if not releases:
             if published_releases:
                 raise RuntimeError(
-                    "Yayımlanmış Release bulundu ancak sürüm etiketi geçerli değil. "
-                    "Etiketi v5.0.6485-alpha veya v5.0.6486-beta biçiminde ayarlayın."
+                    f"Yayımlanmış Release bulundu ancak sürüm etiketi geçerli değil. "
+                    f"Etiketi v{__version__} biçiminde ayarlayın."
                 )
             raise RuntimeError(
                 "HMZtoHDD GitHub deposunda henüz yayımlanmış bir Release yok. "
@@ -337,8 +407,7 @@ def check_for_updates(
         latest = _release_version(release)
         if latest is None:
             raise RuntimeError(
-                "Yayımlanmış Release sürüm etiketi okunamadı. "
-                "Etiketi v5.0.6485-alpha veya v5.0.6486-beta biçiminde ayarlayın."
+                f"Yayımlanmış Release sürüm etiketi okunamadı. Etiketi v{__version__} biçiminde ayarlayın."
             )
         if not include_prereleases and _is_prerelease(release, latest):
             raise RuntimeError(
@@ -366,10 +435,72 @@ def check_for_updates(
     )
 
 
+def format_github_releases_markdown(releases: list[dict[str, object]], *, current_version: str = __version__) -> str:
+    """Format GitHub Releases JSON entries into a clean Markdown changelog document."""
+    published = [r for r in releases if isinstance(r, dict) and not r.get("draft")]
+    if not published:
+        return "*GitHub üzerinde henüz yayımlanmış bir sürüm notu bulunamadı.*"
+
+    sections: list[str] = ["# HMZtoHDD — GitHub Sürüm Notları\n"]
+    cur_norm = current_version.strip().lstrip("vV").casefold()
+    for rel in published[:10]:
+        tag = str(rel.get("tag_name") or "").strip()
+        title = str(rel.get("name") or tag or "Sürüm").strip()
+        pub_date = str(rel.get("published_at") or rel.get("created_at") or "")[:10]
+        body = str(rel.get("body") or "").strip() or "_Bu sürüm için açıklama girilmemiş._"
+        html_url = str(rel.get("html_url") or "").strip()
+
+        badge = " `Mevcut Sürüm`" if tag.lstrip("vV").casefold() == cur_norm else ""
+        date_str = f" — *{pub_date}*" if pub_date else ""
+        sections.append(f"## {title}{badge}{date_str}")
+        if html_url:
+            sections.append(f"[GitHub Release Sayfası]({html_url})\n")
+        sections.append(body + "\n\n---\n")
+    return "\n".join(sections).strip() + "\n"
+
+
+def fetch_github_release_notes(
+    url: str = DEFAULT_UPDATE_URL,
+    *,
+    timeout: float = 8.0,
+) -> tuple[str, str]:
+    """Fetch live Markdown release notes directly from the official GitHub Releases API.
+
+    Returns `(markdown_text, releases_page_url)`.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.casefold() != "https" or (parsed.hostname or "").casefold() != "api.github.com":
+        raise RuntimeError("Sürüm notları yalnızca resmi GitHub API üzerinden çekilebilir.")
+
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"HMZtoHDD/{__version__}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"GitHub sürüm notları alınamadı (HTTP {exc.code}).") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"GitHub sunucusuna bağlanılamadı: {exc.reason}") from exc
+
+    releases = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+    md = format_github_releases_markdown(releases)
+    page_url = "https://github.com/HMZSTUDIOS98/HMZtoHDD/releases"
+    for rel in releases:
+        if isinstance(rel, dict) and not rel.get("draft") and rel.get("html_url"):
+            page_url = str(rel["html_url"])
+            break
+    return md, page_url
+
+
 def check_system_tools() -> dict[str, str]:
     """Check availability of Windows deployment tools on this machine."""
     tools: dict[str, str] = {}
-    for exe in ("dism", "diskpart", "bcdboot", "reg", "robocopy"):
+    for exe in ("dism", "diskpart", "bcdboot", "reg", "robocopy", "pnputil", "chkdsk"):
         found = shutil.which(exe)
         tools[exe.upper()] = found if found else "Bulunamadı"
 

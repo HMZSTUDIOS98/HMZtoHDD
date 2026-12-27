@@ -1,10 +1,13 @@
-"""Offline Windows image/installation editor (drivers, Appx, registry tweaks)."""
+"""Online (/Online) & Offline (/Image) Windows editor: drivers, Appx, updates, features, and registry tweaks."""
 
 from __future__ import annotations
 
-import re
+import json
 import os
+import re
 import tempfile
+import threading
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -14,7 +17,7 @@ from hmz.core.runner import run_command, run_powershell
 
 @dataclass
 class AppxPackageInfo:
-    """Represents a provisioned Appx package in an offline Windows image."""
+    """Represents a provisioned Appx package in an online or offline Windows image."""
 
     display_name: str
     package_name: str
@@ -22,6 +25,26 @@ class AppxPackageInfo:
     recommend_remove: bool = False
     recommendation_reason: str = "Paket tanınmadı; güvenlik için korunuyor."
     comprehensive_candidate: bool = False
+
+
+@dataclass(frozen=True)
+class OnlineUpdateItem:
+    """Represents an available update discovered by Windows Update Agent (WUA)."""
+
+    update_id: str
+    title: str
+    kb_articles: tuple[str, ...]
+    size_bytes: int
+    is_mandatory: bool = False
+    reboot_may_be_required: bool = False
+
+
+@dataclass(frozen=True)
+class WindowsFeatureInfo:
+    """Represents an optional Windows feature from DISM /Get-Features."""
+
+    name: str
+    state: str
 
 
 _KEEP_PACKAGE_MARKERS = (
@@ -47,97 +70,289 @@ def classify_appx_package(package: AppxPackageInfo) -> AppxPackageInfo:
     """Only recommend removal for known optional consumer apps."""
     identity = f"{package.package_name} {package.display_name}".casefold()
     if any(marker in identity for marker in _KEEP_PACKAGE_MARKERS):
-        return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
-                               "Windows bileşeni veya çalışma zamanı bağımlılığı olarak korundu.", False)
+        return AppxPackageInfo(
+            package.display_name, package.package_name, package.version, False,
+            "Windows bileşeni veya çalışma zamanı bağımlılığı olarak korundu.", False,
+        )
     if any(marker in identity for marker in _OPTIONAL_APP_MARKERS):
-        return AppxPackageInfo(package.display_name, package.package_name, package.version, True,
-                               "Güvenli temizlik profili: tanınan isteğe bağlı tüketici uygulaması.", False)
+        return AppxPackageInfo(
+            package.display_name, package.package_name, package.version, True,
+            "Güvenli temizlik profili: tanınan isteğe bağlı tüketici uygulaması.", False,
+        )
     if any(marker in identity for marker in _COMPREHENSIVE_APP_MARKERS):
-        return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
-                               "Kapsamlı profilde seçilebilir isteğe bağlı uygulama; kullanıyorsanız koruyun.", True)
-    return AppxPackageInfo(package.display_name, package.package_name, package.version, False,
-                           "Paket tanınmadı; güvenlik için korunuyor.", False)
+        return AppxPackageInfo(
+            package.display_name, package.package_name, package.version, False,
+            "Kapsamlı profilde seçilebilir isteğe bağlı uygulama; kullanıyorsanız koruyun.", True,
+        )
+    return AppxPackageInfo(
+        package.display_name, package.package_name, package.version, False,
+        "Paket tanınmadı; güvenlik için korunuyor.", False,
+    )
+
+
+def _is_removable_package(pkg: AppxPackageInfo, *, allow_comprehensive: bool) -> bool:
+    return pkg.recommend_remove or (allow_comprehensive and pkg.comprehensive_candidate)
+
+
+def _unique_hive_mount(root: str, tag: str) -> str:
+    return f"{root}\\HMZ_REG_{tag}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+
+
+def _system_drive() -> str:
+    return os.environ.get("SystemDrive", "C:").upper().rstrip("\\/")
+
+
+def is_online_target(windows_drive: str | None) -> bool:
+    """Return True if `windows_drive` refers to the currently running Windows OS."""
+    if windows_drive is None:
+        return True
+    raw = windows_drive.strip()
+    if not raw or raw.casefold() in {"online", "/online"}:
+        return True
+    if re.fullmatch(r"[A-Za-z]:?[\\/]*", raw):
+        drive = raw[0].upper() + ":"
+        return drive == _system_drive()
+    return False
 
 
 def _image_argument(windows_drive: str) -> str:
+    """Normalize a drive letter ('W', 'W:', 'W:\\') or mounted WIM folder path for DISM /Image."""
     raw = windows_drive.strip()
-    if re.fullmatch(r"[A-Za-z]:[\\/]*", raw):
-        return raw[:2] + "\\"
+    if re.fullmatch(r"[A-Za-z]:?[\\/]*", raw):
+        return raw[0].upper() + ":\\"
     return str(Path(raw).resolve())
 
 
+def _dism_target_arg(windows_drive: str | None) -> tuple[bool, str]:
+    """Return `(is_online, dism_arg)` where `dism_arg` is `/Online` or `/Image:<path>`."""
+    if is_online_target(windows_drive):
+        return True, "/Online"
+    assert windows_drive is not None
+    return False, f"/Image:{_image_argument(windows_drive)}"
+
+
 def _validated_offline_windows_drive(windows_drive: str) -> str:
+    """Validate an offline Windows drive letter and return `'X:'` (with single trailing colon)."""
     raw = windows_drive.strip().rstrip("\\/")
-    drive = raw[:2] if len(raw) >= 2 and raw[1] == ":" else raw
-    if not re.fullmatch(r"[A-Za-z]:", drive):
+    if re.fullmatch(r"[A-Za-z]", raw):
+        drive = raw.upper() + ":"
+    elif len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha():
+        drive = raw[:2].upper()
+    else:
         raise ValueError("Çevrimdışı Windows için sürücü harfi girin (ör. W:\\).")
-    drive = drive.upper()
     root = Path(f"{drive}\\")
     if not (root / "Windows" / "System32" / "config" / "SOFTWARE").is_file():
-        raise FileNotFoundError(f"{drive} üzerinde geçerli Windows bulunamadı.")
-    if os.environ.get("SystemDrive", "").upper() == drive:
+        raise FileNotFoundError(f"{drive}\\ üzerinde geçerli Windows bulunamadı.")
+    if _system_drive() == drive:
         raise ValueError("Çalışan Windows çevrimdışı hedef olamaz. İkincil Windows sürücüsü seçin.")
     return drive
 
 
-def update_running_windows_online(*, on_output: Callable[[str], None] | None = None) -> None:
-    """Download and install software updates on the currently running Windows system."""
+def scan_running_windows_updates(
+    *,
+    on_output: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> list[OnlineUpdateItem]:
+    """Scan available software updates on the running Windows via Windows Update Agent (WUA)."""
     script = r'''
 $ErrorActionPreference = 'Stop'
-Write-Output '[WU] Çalışan Windows için çevrimiçi güncelleme taraması başlıyor.'
+$session = New-Object -ComObject Microsoft.Update.Session
+$searcher = $session.CreateUpdateSearcher()
+$found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+$items = @()
+foreach ($u in $found.Updates) {
+    $kbs = @()
+    foreach ($kb in $u.KBArticleIDs) { $kbs += ('KB' + $kb) }
+    $items += [PSCustomObject]@{
+        update_id = [string]$u.Identity.UpdateID
+        title = [string]$u.Title
+        kb_articles = @($kbs)
+        size_bytes = [int64]$u.MaxDownloadSize
+        is_mandatory = [bool]$u.IsMandatory
+        reboot_may_be_required = [bool]$u.InstallationBehavior.RebootBehavior
+    }
+}
+@($items) | ConvertTo-Json -Depth 4
+'''
+    if on_output:
+        on_output("[WU] Çalışan Windows için Windows Update taraması başlatılıyor...")
+    res = run_powershell(script, cancel_event=cancel_event)
+    if res.cancelled:
+        raise RuntimeError("Windows Update taraması iptal edildi.")
+    if res.returncode != 0:
+        raise RuntimeError(
+            "Windows Update taraması başarısız oldu (Windows Update hizmetinin açık ve internet bağlantısının aktif olduğundan emin olun):\n"
+            + res.stdout
+        )
+    raw = res.stdout.strip()
+    if not raw:
+        return []
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        data = [data]
+    updates = [
+        OnlineUpdateItem(
+            update_id=str(item.get("update_id", "")),
+            title=str(item.get("title", "")),
+            kb_articles=tuple(str(k) for k in (item.get("kb_articles") or [])),
+            size_bytes=int(item.get("size_bytes", 0) or 0),
+            is_mandatory=bool(item.get("is_mandatory", False)),
+            reboot_may_be_required=bool(item.get("reboot_may_be_required", False)),
+        )
+        for item in data
+        if item.get("update_id")
+    ]
+    if on_output:
+        on_output(f"[WU] {len(updates)} uygulanabilir güncelleme bulundu.")
+    return updates
+
+
+def install_running_windows_updates(
+    update_ids: list[str] | None = None,
+    *,
+    on_output: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> bool:
+    """Download and install selected (or all) software updates on the running Windows. Returns reboot_required."""
+    ids_json = json.dumps(update_ids or [])
+    script = r'''
+$ErrorActionPreference = 'Stop'
+$wanted = @()
+if ($env:HMZ_WU_IDS) {
+    $parsed = $env:HMZ_WU_IDS | ConvertFrom-Json
+    if ($parsed) { $wanted = @($parsed) }
+}
+Write-Output '[WU] Güncellemeler hazırlanıyor...'
 $session = New-Object -ComObject Microsoft.Update.Session
 $searcher = $session.CreateUpdateSearcher()
 $found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
 $updates = New-Object -ComObject Microsoft.Update.UpdateColl
 foreach ($update in $found.Updates) {
-  if (-not $update.EulaAccepted) { $update.AcceptEula() }
-  [void]$updates.Add($update)
-  Write-Output ('[WU] Bulundu: ' + $update.Title)
+    if ($wanted.Count -gt 0 -and ($wanted -notcontains [string]$update.Identity.UpdateID)) { continue }
+    if (-not $update.EulaAccepted) { $update.AcceptEula() }
+    [void]$updates.Add($update)
+    Write-Output ('[WU] Seçildi: ' + $update.Title)
 }
-if ($updates.Count -eq 0) { Write-Output '[WU] Uygulanabilir güncelleme bulunamadı.'; exit 0 }
+if ($updates.Count -eq 0) {
+    Write-Output '[WU] Kurulacak uygun güncelleme bulunamadı.'
+    Write-Output 'HMZ_REBOOT_REQUIRED=False'
+    exit 0
+}
 Write-Output ('[WU] ' + $updates.Count + ' güncelleme indiriliyor...')
 $downloader = $session.CreateUpdateDownloader()
 $downloader.Updates = $updates
 $download = $downloader.Download()
 if ($download.ResultCode -notin 2,3) { throw ('İndirme başarısız. Windows Update kodu: ' + $download.ResultCode) }
 for ($i = 0; $i -lt $updates.Count; $i++) {
-  if (-not $updates.Item($i).IsDownloaded) { throw ('İndirilemedi: ' + $updates.Item($i).Title) }
+    if (-not $updates.Item($i).IsDownloaded) { throw ('İndirilemedi: ' + $updates.Item($i).Title) }
 }
-Write-Output '[WU] İndirme bitti; güncellemeler kuruluyor.'
+Write-Output '[WU] İndirme bitti; güncellemeler kuruluyor...'
 $installer = $session.CreateUpdateInstaller()
 $installer.Updates = $updates
 $installer.AllowSourcePrompts = $false
 $result = $installer.Install()
 for ($i = 0; $i -lt $updates.Count; $i++) {
-  $itemResult = $result.GetUpdateResult($i)
-  Write-Output ('[WU] ' + $itemResult.ResultCode + ': ' + $updates.Item($i).Title)
-  if ($itemResult.ResultCode -notin 2,3) { throw ('Güncelleme kurulamadı: ' + $updates.Item($i).Title + ' (WUA kodu ' + $itemResult.ResultCode + ')') }
+    $itemResult = $result.GetUpdateResult($i)
+    Write-Output ('[WU] Sonuç ' + $itemResult.ResultCode + ': ' + $updates.Item($i).Title)
+    if ($itemResult.ResultCode -notin 2,3) {
+        throw ('Güncelleme kurulamadı: ' + $updates.Item($i).Title + ' (WUA kodu ' + $itemResult.ResultCode + ')')
+    }
 }
 if ($result.ResultCode -notin 2,3) { throw ('Kurulum başarısız. Windows Update kodu: ' + $result.ResultCode) }
-Write-Output ('[WU] Bitti. Yeniden başlatma gerekiyor: ' + $result.RebootRequired)
+Write-Output ('HMZ_REBOOT_REQUIRED=' + $result.RebootRequired)
 '''
-    result = run_powershell(script, on_output=on_output)
+    result = run_powershell(
+        script,
+        on_output=on_output,
+        cancel_event=cancel_event,
+        env={"HMZ_WU_IDS": ids_json},
+    )
+    if result.cancelled:
+        raise RuntimeError("Windows Update kurulumu iptal edildi.")
     if result.returncode != 0:
         raise RuntimeError(f"Çalışan Windows güncellenemedi:\n{result.stdout}")
+    return "HMZ_REBOOT_REQUIRED=True" in result.stdout
 
 
-def add_offline_windows_update(windows_drive: str, package_path: str | Path, *,
-                               on_output: Callable[[str], None] | None = None) -> None:
-    drive = _validated_offline_windows_drive(windows_drive)
+def update_running_windows_online(*, on_output: Callable[[str], None] | None = None) -> None:
+    """Download and install all available software updates on the currently running Windows."""
+    install_running_windows_updates(None, on_output=on_output)
+
+
+def add_offline_windows_update(
+    windows_drive: str | None,
+    package_path: str | Path,
+    *,
+    on_output: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> None:
+    """Apply a `.msu` or `.cab` update to either the running Windows (/Online) or an offline Windows drive."""
     package = Path(package_path).resolve()
     if not package.is_file() or package.suffix.lower() not in {".cab", ".msu"}:
         raise ValueError("Güncelleme paketi .msu veya .cab olmalıdır.")
-    result = run_command(["dism", "/English", f"/Image:{drive}\\", "/Add-Package",
-                         f"/PackagePath:{package}", "/PreventPending"], on_output=on_output)
-    if result.returncode:
-        raise RuntimeError(f"Güncelleme eklenemedi:\n{result.stdout}")
 
+    if is_online_target(windows_drive):
+        if package.suffix.lower() == ".msu":
+            if on_output:
+                on_output(f"[Update-Online] MSU paketi wusa.exe ile kuruluyor: {package.name}")
+            res = run_command(
+                ["wusa.exe", str(package), "/quiet", "/norestart"],
+                on_output=on_output,
+                cancel_event=cancel_event,
+            )
+            if res.cancelled:
+                raise RuntimeError("Güncelleme kurulumu iptal edildi.")
+            # 0=OK, 3010=Reboot Required, 2359302 (0x240006)=Already installed
+            if res.returncode not in (0, 3010, 2359302):
+                raise RuntimeError(
+                    f"MSU paketi çalışan Windows'a kurulamadı (wusa kodu {res.returncode}):\n{res.stdout}"
+                )
+            if on_output and res.returncode == 2359302:
+                on_output(f"[Update-Online] Paket zaten kurulu: {package.name}")
+            elif on_output and res.returncode == 3010:
+                on_output("[Update-Online] Güncelleme kuruldu; yeniden başlatma gerekiyor.")
+            return
+        if on_output:
+            on_output(f"[Update-Online] CAB paketi DISM /Online ile kuruluyor: {package.name}")
+        res = run_command(
+            ["dism", "/English", "/Online", "/Add-Package", f"/PackagePath:{package}", "/NoRestart"],
+            on_output=on_output,
+            cancel_event=cancel_event,
+        )
+        if res.cancelled:
+            raise RuntimeError("Güncelleme kurulumu iptal edildi.")
+        if res.returncode not in (0, 3010):
+            raise RuntimeError(f"CAB paketi çalışan Windows'a eklenemedi:\n{res.stdout}")
+        return
 
-def add_offline_provisioned_appx(windows_drive: str, package_path: str | Path, *,
-                                 dependency_paths: list[str | Path] | None = None,
-                                 license_path: str | Path | None = None, skip_license: bool = False,
-                                 on_output: Callable[[str], None] | None = None) -> None:
+    assert windows_drive is not None
     drive = _validated_offline_windows_drive(windows_drive)
+    res = run_command(
+        ["dism", "/English", f"/Image:{drive}\\", "/Add-Package", f"/PackagePath:{package}", "/PreventPending"],
+        on_output=on_output,
+        cancel_event=cancel_event,
+    )
+    if res.cancelled:
+        raise RuntimeError("Güncelleme işlemi iptal edildi.")
+    if res.returncode not in (0, 3010):
+        raise RuntimeError(f"Güncelleme eklenemedi:\n{res.stdout}")
+
+
+def add_offline_provisioned_appx(
+    windows_drive: str | None,
+    package_path: str | Path,
+    *,
+    dependency_paths: list[str | Path] | None = None,
+    license_path: str | Path | None = None,
+    skip_license: bool = False,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
+    online, target_arg = _dism_target_arg(windows_drive)
+    if not online:
+        assert windows_drive is not None
+        drive = _validated_offline_windows_drive(windows_drive)
+        target_arg = f"/Image:{drive}\\"
+
     package = Path(package_path).resolve()
     if not package.is_file() or package.suffix.lower() not in {".appx", ".appxbundle"}:
         raise ValueError("Uygulama paketi .appx veya .appxbundle olmalıdır.")
@@ -149,7 +364,7 @@ def add_offline_provisioned_appx(windows_drive: str, package_path: str | Path, *
         raise ValueError("Lisans dosyası .xml olmalıdır.")
     if bool(license_file) == bool(skip_license):
         raise ValueError("Lisans XML'i seçin veya lisanssız kurumsal paket için lisansı atlayın.")
-    args = ["dism", "/English", f"/Image:{drive}\\", "/Add-ProvisionedAppxPackage", f"/PackagePath:{package}"]
+    args = ["dism", "/English", target_arg, "/Add-ProvisionedAppxPackage", f"/PackagePath:{package}"]
     args.extend(f"/DependencyPackagePath:{p}" for p in dependencies)
     args.append(f"/LicensePath:{license_file}" if license_file else "/SkipLicense")
     result = run_command(args, on_output=on_output)
@@ -158,37 +373,111 @@ def add_offline_provisioned_appx(windows_drive: str, package_path: str | Path, *
 
 
 def inject_drivers(
-    windows_drive: str,
+    windows_drive: str | None,
     driver_folder: str | Path,
     *,
     recurse: bool = True,
+    force_unsigned: bool = False,
+    tolerant: bool = True,
     on_output: Callable[[str], None] | None = None,
-) -> None:
-    """Inject `.inf` drivers into an offline Windows drive or mounted WIM folder via DISM."""
+    cancel_event: threading.Event | None = None,
+) -> tuple[int, int]:
+    """Inject `.inf` drivers into the running Windows (`pnputil`) or an offline Windows/WIM (`DISM`).
+
+    Returns `(succeeded_count, failed_count)`.
+    When `tolerant=True`, a single incompatible `.inf` will be skipped with a warning rather than failing the whole batch.
+    """
+    drv_path = Path(driver_folder).resolve()
+    if not drv_path.exists():
+        raise FileNotFoundError(f"Sürücü klasörü bulunamadı: {drv_path}")
+
+    inf_files = sorted(drv_path.rglob("*.inf") if recurse else drv_path.glob("*.inf"))
+    if not inf_files:
+        raise FileNotFoundError(f"Belirtilen klasörde hiç `.inf` sürücü dosyası bulunamadı: {drv_path}")
+
+    if is_online_target(windows_drive):
+        pattern = str(drv_path / "*.inf")
+        cmd = ["pnputil", "/add-driver", pattern]
+        if recurse:
+            cmd.append("/subdirs")
+        cmd.append("/install")
+        if on_output:
+            on_output(f"[Driver-Online] {len(inf_files)} .inf dosyası çalışan Windows'a yükleniyor (pnputil)...")
+        res = run_command(cmd, on_output=on_output, cancel_event=cancel_event)
+        if res.cancelled:
+            raise RuntimeError("Sürücü kurulumu iptal edildi.")
+        # pnputil: 0=ok, 259=no more items / already up-to-date, 3010=reboot required
+        if res.returncode in (0, 259, 3010):
+            return len(inf_files), 0
+        if not tolerant:
+            raise RuntimeError(f"Çalışan Windows'a sürücü eklenemedi (pnputil kod {res.returncode}):\n{res.stdout}")
+        # Per-INF fallback so incompatible drivers don't block valid ones
+        ok_count, fail_count = 0, 0
+        for inf in inf_files:
+            if cancel_event and cancel_event.is_set():
+                raise RuntimeError("Sürücü kurulumu iptal edildi.")
+            r = run_command(["pnputil", "/add-driver", str(inf), "/install"], on_output=on_output, cancel_event=cancel_event)
+            if r.returncode in (0, 259, 3010):
+                ok_count += 1
+            else:
+                fail_count += 1
+                if on_output:
+                    on_output(f"[Driver-Uyarı] Atlandı ({inf.name}, kod {r.returncode}).")
+        if ok_count == 0:
+            raise RuntimeError(f"Hiçbir sürücü çalışan Windows'a yüklenemedi ({fail_count} başarısız).")
+        if on_output:
+            on_output(f"[Driver-Online] Tamamlandı: {ok_count} başarılı, {fail_count} atlandı.")
+        return ok_count, fail_count
+
+    assert windows_drive is not None
     image = _image_argument(windows_drive)
-    drv = str(Path(driver_folder).resolve())
-    cmd = [
-        "dism",
-        "/English",
-        f"/Image:{image}",
-        "/Add-Driver",
-        f"/Driver:{drv}",
-    ]
+    cmd = ["dism", "/English", f"/Image:{image}", "/Add-Driver", f"/Driver:{drv_path}"]
     if recurse:
         cmd.append("/Recurse")
+    if force_unsigned:
+        cmd.append("/ForceUnsigned")
     if on_output:
-        on_output(f"[Driver] Sürücüler enjekte ediliyor: {drv} -> {image}")
-    res = run_command(cmd, on_output=on_output)
-    if res.returncode != 0:
-        raise RuntimeError(f"Sürücü enjeksiyonu başarısız:\n{res.stdout}")
+        on_output(f"[Driver] {len(inf_files)} .inf sürücü enjekte ediliyor: {drv_path} -> {image}")
+    res = run_command(cmd, on_output=on_output, cancel_event=cancel_event)
+    if res.cancelled:
+        raise RuntimeError("Sürücü enjeksiyonu iptal edildi.")
+    if res.returncode == 0:
+        return len(inf_files), 0
+
+    # DISM code 2 or 50 often indicates 1+ incompatible/unsigned INF while others succeeded.
+    if not tolerant:
+        raise RuntimeError(f"Sürücü enjeksiyonu başarısız (DISM kod {res.returncode}):\n{res.stdout}")
+
+    if on_output:
+        on_output(
+            f"[Driver] Toplu DISM enjeksiyonu kısmi hata döndürdü (kod {res.returncode}); "
+            "uyumlu sürücüleri korumak için tek tek uygulanıyor..."
+        )
+    ok_count, fail_count = 0, 0
+    for inf in inf_files:
+        if cancel_event and cancel_event.is_set():
+            raise RuntimeError("Sürücü enjeksiyonu iptal edildi.")
+        single_cmd = ["dism", "/English", f"/Image:{image}", "/Add-Driver", f"/Driver:{inf}"]
+        if force_unsigned:
+            single_cmd.append("/ForceUnsigned")
+        r = run_command(single_cmd, on_output=on_output, cancel_event=cancel_event)
+        if r.returncode == 0:
+            ok_count += 1
+        else:
+            fail_count += 1
+            if on_output:
+                on_output(f"[Driver-Uyarı] Uyumsuz/imzasız sürücü atlandı: {inf.name} (DISM kod {r.returncode})")
+    if ok_count == 0:
+        raise RuntimeError(f"Hiçbir sürücü hedef Windows'a eklenemedi ({fail_count} başarısız).\n{res.stdout}")
+    if on_output:
+        on_output(f"[Driver] Sürücü enjeksiyonu tamamlandı: {ok_count} başarılı, {fail_count} atlandı.")
+    return ok_count, fail_count
 
 
-def list_provisioned_appx(windows_drive: str) -> list[AppxPackageInfo]:
-    """List provisioned Appx packages on an offline Windows drive."""
-    image = _image_argument(windows_drive)
-    res = run_command(
-        ["dism", "/English", f"/Image:{image}", "/Get-ProvisionedAppxPackages"]
-    )
+def list_provisioned_appx(windows_drive: str | None) -> list[AppxPackageInfo]:
+    """List provisioned Appx packages on the running Windows (/Online) or an offline drive/WIM mount."""
+    _online, target_arg = _dism_target_arg(windows_drive)
+    res = run_command(["dism", "/English", target_arg, "/Get-ProvisionedAppxPackages"])
     if res.returncode != 0:
         raise RuntimeError(f"Appx paketleri listelenemedi:\n{res.stdout}")
 
@@ -214,25 +503,34 @@ def list_provisioned_appx(windows_drive: str) -> list[AppxPackageInfo]:
 
 
 def remove_provisioned_appx(
-    windows_drive: str,
+    windows_drive: str | None,
     package_names: list[str],
     *,
+    allow_comprehensive: bool = True,
     on_output: Callable[[str], None] | None = None,
 ) -> None:
-    """Remove selected provisioned Appx packages from an offline Windows drive."""
-    drive = _validated_offline_windows_drive(windows_drive)
+    """Remove selected provisioned Appx packages from the running Windows or an offline Windows drive."""
+    online, target_arg = _dism_target_arg(windows_drive)
+    if not online:
+        assert windows_drive is not None
+        drive = _validated_offline_windows_drive(windows_drive)
+        target_arg = f"/Image:{drive}\\"
+
     packages = {p.package_name: p for p in list_provisioned_appx(windows_drive)}
-    blocked = [name for name in package_names if name not in packages or not packages[name].recommend_remove]
+    blocked = [
+        name for name in package_names
+        if name not in packages or not _is_removable_package(packages[name], allow_comprehensive=allow_comprehensive)
+    ]
     if blocked:
         raise PermissionError("Korunması gereken veya tanınmayan paketler kaldırılamaz: " + ", ".join(blocked))
     for pkg in package_names:
         if on_output:
-            on_output(f"[Appx] Kaldırılıyor: {pkg}")
+            on_output(f"[Appx] Kaldırılıyor ({'Çalışan' if online else target_arg}): {pkg}")
         res = run_command(
             [
                 "dism",
                 "/English",
-                f"/Image:{drive}:\\",
+                target_arg,
                 "/Remove-ProvisionedAppxPackage",
                 f"/PackageName:{pkg}",
             ],
@@ -242,8 +540,12 @@ def remove_provisioned_appx(
             raise RuntimeError(f"{pkg} kaldırılamadı:\n{res.stdout}")
 
 
-def scan_image_appx_packages(image_path: str | Path, index: int, *,
-                             on_output: Callable[[str], None] | None = None) -> list[AppxPackageInfo]:
+def scan_image_appx_packages(
+    image_path: str | Path,
+    index: int,
+    *,
+    on_output: Callable[[str], None] | None = None,
+) -> list[AppxPackageInfo]:
     """Mount a WIM or export/mount one ESD index read-only and inspect provisioned apps."""
     source = Path(image_path).resolve()
     if not source.is_file() or source.suffix.lower() not in {".wim", ".esd"}:
@@ -320,14 +622,23 @@ def _convert_esd_to_wim(esd_path: Path, *, on_output: Callable[[str], None] | No
     return wim_path
 
 
-def remove_appx_from_image(image_path: str | Path, index: int, package_names: list[str], *,
-                           on_output: Callable[[str], None] | None = None) -> Path:
-    """Remove selected known optional packages from a working Windows image."""
+def remove_appx_from_image(
+    image_path: str | Path,
+    index: int,
+    package_names: list[str],
+    *,
+    allow_comprehensive: bool = True,
+    on_output: Callable[[str], None] | None = None,
+) -> Path:
+    """Remove selected known optional (safe or comprehensive) packages from a working Windows image."""
     source = Path(image_path).resolve()
     if not package_names:
         return source
     available = {p.package_name: p for p in scan_image_appx_packages(source, index, on_output=on_output)}
-    blocked = [name for name in package_names if name not in available or not available[name].recommend_remove]
+    blocked = [
+        name for name in package_names
+        if name not in available or not _is_removable_package(available[name], allow_comprehensive=allow_comprehensive)
+    ]
     if blocked:
         raise PermissionError("ISO taramasında korunacak paketler kaldırılamaz: " + ", ".join(blocked))
     working = _convert_esd_to_wim(source, on_output=on_output) if source.suffix.lower() == ".esd" else source
@@ -344,7 +655,7 @@ def remove_appx_from_image(image_path: str | Path, index: int, package_names: li
         try:
             current = {p.package_name: p for p in list_provisioned_appx(str(mount_dir))}
             for name in package_names:
-                if name not in current or not current[name].recommend_remove:
+                if name not in current or not _is_removable_package(current[name], allow_comprehensive=allow_comprehensive):
                     raise PermissionError(f"Paket kaldırma öncesi korumalı olarak belirlendi: {name}")
                 result = run_command([
                     "dism", "/English", f"/Image:{mount_dir}", "/Remove-ProvisionedAppxPackage",
@@ -365,7 +676,7 @@ def remove_appx_from_image(image_path: str | Path, index: int, package_names: li
 
 
 def apply_offline_registry_tweaks(
-    windows_drive: str,
+    windows_drive: str | None,
     *,
     bypass_win11: bool = False,
     disable_telemetry: bool = False,
@@ -375,7 +686,60 @@ def apply_offline_registry_tweaks(
     disable_bing_search: bool = False,
     on_output: Callable[[str], None] | None = None,
 ) -> None:
-    """Mount offline registry hives, apply selected tweaks, and unload cleanly."""
+    """Apply selected registry tweaks to either the running Windows (live HKLM/HKCU) or an offline drive/WIM."""
+    def _reg(args: list[str], *, check: bool = True):
+        res = run_command(["reg", *args])
+        if check and res.returncode != 0:
+            raise RuntimeError(f"reg {' '.join(args)} hatası:\n{res.stdout}")
+        return res
+
+    if is_online_target(windows_drive):
+        if bypass_win11:
+            for key in (
+                "BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck",
+                "BypassCPUCheck", "BypassStorageCheck",
+            ):
+                _reg(["add", r"HKLM\SYSTEM\Setup\LabConfig", "/v", key, "/t", "REG_DWORD", "/d", "1", "/f"])
+            if on_output:
+                on_output("[Reg-Online] Windows 11 donanım kontrolleri devre dışı bırakıldı.")
+        if optimize_win11:
+            for service in ("DiagTrack", "dmwappushservice"):
+                skey = f"HKLM\\SYSTEM\\CurrentControlSet\\Services\\{service}"
+                if _reg(["query", skey], check=False).returncode == 0:
+                    _reg(["add", skey, "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"])
+                    if on_output:
+                        on_output(f"[Optimize-Online] Tanılama hizmeti kapatıldı: {service}")
+        if disable_telemetry or optimize_win11:
+            _reg([
+                "add", r"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection",
+                "/v", "AllowTelemetry", "/t", "REG_DWORD", "/d", "0", "/f",
+            ])
+            if on_output:
+                on_output("[Reg-Online] Tanılama veri ilkesi ayarlandı (AllowTelemetry=0).")
+        if classic_context_menu:
+            _reg([
+                "add", r"HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32",
+                "/ve", "/t", "REG_SZ", "/d", "", "/f",
+            ])
+            if on_output:
+                on_output("[Reg-Online] Klasik Windows 10 sağ tık menüsü etkinleştirildi (Explorer yeniden başlatılınca aktif olur).")
+        if show_file_extensions:
+            _reg([
+                "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "/v", "HideFileExt", "/t", "REG_DWORD", "/d", "0", "/f",
+            ])
+            if on_output:
+                on_output("[Reg-Online] Dosya uzantılarını gösterme açıldı.")
+        if disable_bing_search:
+            _reg([
+                "add", r"HKCU\Software\Policies\Microsoft\Windows\Explorer",
+                "/v", "DisableSearchBoxSuggestions", "/t", "REG_DWORD", "/d", "1", "/f",
+            ])
+            if on_output:
+                on_output("[Reg-Online] Başlat menüsü Bing araması kapatıldı.")
+        return
+
+    assert windows_drive is not None
     root = Path(_image_argument(windows_drive))
     sys_hive = root / "Windows" / "System32" / "config" / "SYSTEM"
     sw_hive = root / "Windows" / "System32" / "config" / "SOFTWARE"
@@ -385,52 +749,32 @@ def apply_offline_registry_tweaks(
         raise FileNotFoundError(f"{root} üzerinde geçerli bir Windows kurulumu bulunamadı.")
 
     loaded: list[str] = []
-
-    def _reg(args: list[str], *, check: bool = True):
-        res = run_command(["reg", *args])
-        if check and res.returncode != 0:
-            raise RuntimeError(f"reg {' '.join(args)} hatası:\n{res.stdout}")
-        return res
+    sys_mount = _unique_hive_mount("HKLM", "SYS")
+    sw_mount = _unique_hive_mount("HKLM", "SW")
+    def_mount = _unique_hive_mount("HKU", "DEF")
 
     try:
         if bypass_win11 or optimize_win11:
-            _reg(["load", "HKLM\\HMZ_SYS", str(sys_hive)])
-            loaded.append("HKLM\\HMZ_SYS")
+            _reg(["load", sys_mount, str(sys_hive)])
+            loaded.append(sys_mount)
         if bypass_win11:
             for key in (
-                "BypassTPMCheck",
-                "BypassSecureBootCheck",
-                "BypassRAMCheck",
-                "BypassCPUCheck",
-                "BypassStorageCheck",
+                "BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck",
+                "BypassCPUCheck", "BypassStorageCheck",
             ):
-                _reg(
-                    [
-                        "add",
-                        "HKLM\\HMZ_SYS\\Setup\\LabConfig",
-                        "/v",
-                        key,
-                        "/t",
-                        "REG_DWORD",
-                        "/d",
-                        "1",
-                        "/f",
-                    ]
-                )
+                _reg(["add", f"{sys_mount}\\Setup\\LabConfig", "/v", key, "/t", "REG_DWORD", "/d", "1", "/f"])
             if on_output:
                 on_output("[Reg] Windows 11 donanım kontrolleri devre dışı bırakıldı.")
 
         if optimize_win11:
-            select = _reg(["query", "HKLM\\HMZ_SYS\\Select", "/v", "Current"])
+            select = _reg(["query", f"{sys_mount}\\Select", "/v", "Current"])
             match = re.search(r"Current\s+REG_DWORD\s+0x([0-9a-f]+)", select.stdout, re.IGNORECASE)
             if not match:
                 raise RuntimeError("Çevrimdışı Windows'un etkin ControlSet bilgisi okunamadı.")
             control_set = f"ControlSet{int(match.group(1), 16):03d}"
-            optimized_services = ("DiagTrack", "dmwappushservice")
-            for service in optimized_services:
-                service_key = f"HKLM\\HMZ_SYS\\{control_set}\\Services\\{service}"
-                exists = _reg(["query", service_key], check=False)
-                if exists.returncode == 0:
+            for service in ("DiagTrack", "dmwappushservice"):
+                service_key = f"{sys_mount}\\{control_set}\\Services\\{service}"
+                if _reg(["query", service_key], check=False).returncode == 0:
                     _reg(["add", service_key, "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"])
                     if on_output:
                         on_output(f"[Optimize] İsteğe bağlı tanılama hizmeti kapatıldı: {service}")
@@ -438,75 +782,43 @@ def apply_offline_registry_tweaks(
                 on_output("[Optimize] Yalnızca DiagTrack ve dmwappushservice hedeflendi; temel Windows hizmetleri değiştirilmedi.")
 
         if disable_telemetry or optimize_win11:
-            _reg(["load", "HKLM\\HMZ_SW", str(sw_hive)])
-            loaded.append("HKLM\\HMZ_SW")
-            _reg(
-                [
-                    "add",
-                    "HKLM\\HMZ_SW\\Policies\\Microsoft\\Windows\\DataCollection",
-                    "/v",
-                    "AllowTelemetry",
-                    "/t",
-                    "REG_DWORD",
-                    "/d",
-                    "0",
-                    "/f",
-                ]
-            )
+            _reg(["load", sw_mount, str(sw_hive)])
+            loaded.append(sw_mount)
+            _reg([
+                "add", f"{sw_mount}\\Policies\\Microsoft\\Windows\\DataCollection",
+                "/v", "AllowTelemetry", "/t", "REG_DWORD", "/d", "0", "/f",
+            ])
             if on_output:
                 on_output("[Optimize] Tanılama veri ilkesi en düşük değere ayarlandı (AllowTelemetry=0).")
 
         if (classic_context_menu or show_file_extensions or disable_bing_search) and def_hive.exists():
-            _reg(["load", "HKU\\HMZ_DEF", str(def_hive)])
-            loaded.append("HKU\\HMZ_DEF")
+            _reg(["load", def_mount, str(def_hive)])
+            loaded.append(def_mount)
 
             if classic_context_menu:
-                _reg(
-                    [
-                        "add",
-                        r"HKU\HMZ_DEF\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32",
-                        "/ve",
-                        "/t",
-                        "REG_SZ",
-                        "/d",
-                        "",
-                        "/f",
-                    ]
-                )
+                _reg([
+                    "add",
+                    f"{def_mount}\\Software\\Classes\\CLSID\\{{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}}\\InprocServer32",
+                    "/ve", "/t", "REG_SZ", "/d", "", "/f",
+                ])
                 if on_output:
                     on_output("[Reg] Klasik Windows 10 sağ tık menüsü etkinleştirildi.")
 
             if show_file_extensions:
-                _reg(
-                    [
-                        "add",
-                        r"HKU\HMZ_DEF\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-                        "/v",
-                        "HideFileExt",
-                        "/t",
-                        "REG_DWORD",
-                        "/d",
-                        "0",
-                        "/f",
-                    ]
-                )
+                _reg([
+                    "add",
+                    f"{def_mount}\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                    "/v", "HideFileExt", "/t", "REG_DWORD", "/d", "0", "/f",
+                ])
                 if on_output:
                     on_output("[Reg] Dosya uzantılarını gösterme açıldı.")
 
             if disable_bing_search:
-                _reg(
-                    [
-                        "add",
-                        r"HKU\HMZ_DEF\Software\Policies\Microsoft\Windows\Explorer",
-                        "/v",
-                        "DisableSearchBoxSuggestions",
-                        "/t",
-                        "REG_DWORD",
-                        "/d",
-                        "1",
-                        "/f",
-                    ]
-                )
+                _reg([
+                    "add",
+                    f"{def_mount}\\Software\\Policies\\Microsoft\\Windows\\Explorer",
+                    "/v", "DisableSearchBoxSuggestions", "/t", "REG_DWORD", "/d", "1", "/f",
+                ])
                 if on_output:
                     on_output("[Reg] Başlat menüsü Bing araması kapatıldı.")
     finally:
@@ -518,14 +830,17 @@ def export_host_drivers(
     dest_dir: str | Path,
     *,
     on_output: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Path:
     """Export third-party drivers from the currently running Windows using pnputil."""
     dest = Path(dest_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     if on_output:
         on_output(f"[Driver] Çalışan Windows sürücüleri dışa aktarılıyor -> {dest}")
-    res = run_command(["pnputil", "/export-driver", "*", str(dest)], on_output=on_output)
-    if res.returncode != 0:
+    res = run_command(["pnputil", "/export-driver", "*", str(dest)], on_output=on_output, cancel_event=cancel_event)
+    if res.cancelled:
+        raise RuntimeError("Sürücü dışa aktarma iptal edildi.")
+    if res.returncode != 0 and not any(dest.rglob("*.inf")):
         raise RuntimeError(f"Mevcut sistem sürücüleri dışa aktarılamadı:\n{res.stdout}")
     return dest
 
@@ -537,12 +852,12 @@ def set_portable_os(
     on_output: Callable[[str], None] | None = None,
 ) -> None:
     """Set PortableOperatingSystem flag (Windows To Go) in the offline SYSTEM hive."""
-    drive = windows_drive.rstrip("\\/").rstrip(":")
-    sys_hive = Path(f"{drive}:\\Windows\\System32\\config\\SYSTEM")
+    root = Path(_image_argument(windows_drive))
+    sys_hive = root / "Windows" / "System32" / "config" / "SYSTEM"
     if not sys_hive.exists():
-        raise FileNotFoundError(f"{drive}:\\ üzerinde SYSTEM kayıt defteri bulunamadı.")
+        raise FileNotFoundError(f"{root} üzerinde SYSTEM kayıt defteri bulunamadı.")
 
-    hive_mount = "HKLM\\HMZ_WTG_SYS"
+    hive_mount = _unique_hive_mount("HKLM", "WTG")
     loaded = False
     try:
         res = run_command(["reg", "load", hive_mount, str(sys_hive)])
@@ -566,23 +881,15 @@ def set_portable_os(
             run_command(["reg", "unload", hive_mount])
 
 
-@dataclass(frozen=True)
-class WindowsFeatureInfo:
-    """Represents an optional Windows feature from DISM /Get-Features."""
-
-    name: str
-    state: str
-
-
 def list_windows_features(windows_drive: str | None = None) -> list[WindowsFeatureInfo]:
-    """List Windows optional features for the running OS or an offline Windows drive."""
-    if windows_drive:
+    """List Windows optional features for the running OS (/Online) or an offline Windows drive."""
+    online, target_arg = _dism_target_arg(windows_drive)
+    if not online:
+        assert windows_drive is not None
         drive = _validated_offline_windows_drive(windows_drive)
-        image_arg = f"/Image:{drive}\\"
-    else:
-        image_arg = "/Online"
+        target_arg = f"/Image:{drive}\\"
 
-    res = run_command(["dism", "/English", image_arg, "/Get-Features", "/Format:List"])
+    res = run_command(["dism", "/English", target_arg, "/Get-Features", "/Format:List"])
     if res.returncode != 0:
         raise RuntimeError(f"Windows özellikleri listelenemedi:\n{res.stdout}")
 
@@ -609,14 +916,14 @@ def set_windows_feature_state(
     """Enable or disable a Windows optional feature via DISM."""
     if not feature_name.strip():
         raise ValueError("Özellik adı boş olamaz.")
-    if windows_drive:
+    online, target_arg = _dism_target_arg(windows_drive)
+    if not online:
+        assert windows_drive is not None
         drive = _validated_offline_windows_drive(windows_drive)
-        image_arg = f"/Image:{drive}\\"
-    else:
-        image_arg = "/Online"
+        target_arg = f"/Image:{drive}\\"
 
     action = "/Enable-Feature" if enable else "/Disable-Feature"
-    cmd = ["dism", "/English", image_arg, action, f"/FeatureName:{feature_name.strip()}", "/NoRestart"]
+    cmd = ["dism", "/English", target_arg, action, f"/FeatureName:{feature_name.strip()}", "/NoRestart"]
     if enable:
         cmd.append("/All")
     if on_output:

@@ -1,25 +1,51 @@
 {
     "schema_version":  1,
     "product":  "HMZtoHDD",
-    "version":  "5.0.7000-alpha",
-    "tag_name":  "v5.0.7000-alpha",
+    "version":  "6.0.2763-alpha",
+    "tag_name":  "v6.0.2763-alpha",
     "channel":  "alpha",
     "github_prerelease":  false,
     "github_release_type":  "release",
     "installer":  {
-                      "asset":  "HMZtoHDD-v5.0.7000-alpha-Setup.exe",
-                      "sha256_asset":  "HMZtoHDD-v5.0.7000-alpha-Setup.exe.sha256",
-                      "sha256":  "6d2377e100a0be2ee8ba7b0232126788395d16b446cc1225be9565aa2b7f8d98",
-                      "size_bytes":  28391415
+                      "asset":  "HMZtoHDD-v6.0.2763-alpha-Setup.exe",
+                      "sha256_asset":  "HMZtoHDD-v6.0.2763-alpha-Setup.exe.sha256",
+                      "sha256":  "f55f0de7579966d1301f7e043b47d71f29de204daab4af372dc8d3ccfaccc961",
+                      "size_bytes":  30089571
                   },
-    "update_behavior":  "GitHub Releases Setup asset is SHA-256 verified, then opened. Stable Inno AppId and UsePreviousAppDir retain an existing install path.",
+    "update_behavior":  "GitHub Releases Setup asset is SHA-256 verified before download commit and re-verified before elevated launch. Stable Inno AppId and UsePreviousAppDir retain an existing install path.",
     "features":  [
-                     "**Gelişmiş kurulum \u0026 disk yönetimi:** Mevcut bilgisayardaki 3. parti sürücüleri (`pnputil`) yeni kuruluma aktarma, Windows To Go (`PortableOperatingSystem=1`) desteği, özel C: + Veri (D:) bölümleme, Kurtarma (WinRE) bölümü oluşturma ve mevcut disk bölümlerini açılır listeden seçme eklendi.",
-                     "**Genişletilmiş ISO düzenleyici:** ISO içine sürücü klasörü, `.msu`/`.cab` güncelleme paketleri ve offline registry ince ayarları gömme; tek sürüm dışa aktarma, `install.esd` yüksek sıkıştırma ve `autounattend.xml` için ürün anahtarı / `FirstLogonCommands` desteği eklendi.",
-                     "**Çevrimdışı bakım \u0026 önyükleme onarımı:** Çevrimdışı Windows sürücülerini otomatik algılama, Windows İsteğe Bağlı Özellikleri (`.NET 3.5`, `WSL`, `Hyper-V` vb.) yönetme paneli ve `BCDBoot` ile hızlı önyükleme (BCD / EFI) onarım modu eklendi.",
-                     "**Altyapı \u0026 kullanıcı kontrollü güncelleme:** İşlem öncesi boş disk alanı kontrolü (`psutil`), açılışta yarım kalan geçici registry hive/klasör temizliği, log konsoluna **Logu Kaydet (.txt)** / **İşlemi İptal Et** / belirsiz ilerleme çubuğu eklendi. Update sekmesi artık indirilen Setup `.exe` paketini doğruladıktan sonra kullanıcı onayı ile çalıştırıyor."
+                     "**USB / DVD Tarzı Klasik Windows Setup (WinPE):** HDD/SSD kurulumunda varsayılan olarak önyüklenebilir `boot.wim` kurulum ortamı hazırlama (kalan disk alanı Windows Kurulum Sihirbazı için ayrılmamış bırakılır); hızlı direkt DISM kurulumu da seçenek olarak korunur.",
+                     "**Rufus Tarzı USB \u0026 CD/DVD Medya Yazdırıcı:** Windows, Linux ve diğer işletim sistemi ISO\u0027larını USB belleklere (ISO Dosya Modu + 4 GB üstü `install.wim` için FAT32 Secure Boot uyumlu otomatik `.swm` bölme + hibrit Linux için DD Ham İmaj Modu) ve CD/DVD/BD medyalarına (Windows IMAPI2) yazdırma.",
+                     "**Akıllı ISO Analizi \u0026 SHA-256 Doğrulama:** Seçilen ISO\u0027nun Windows 11 / 10 / Linux türünü otomatik algılama, Windows 11 için Rufus tarzı öneriler (TPM 2.0 / Secure Boot / RAM / CPU bypass, `BypassNRO`, OOBE gizlilik, BitLocker otomatik şifreleme kapatma) ve tek tık ISO SHA-256 karşılaştırma.",
+                     "**CrystalDiskInfo Tarzı Disk Sağlığı (S.M.A.R.T.) \u0026 Disk Onarım:** Doğrudan Windows çekirdek `DeviceIoControl` IOCTL katmanı (`NVMe IOCTL` Log Page `0x02` + Identify, `ATA Pass-Through`, `SMART IOCTL` ve USB-SATA için `SAT-16 SCSI`) ile gerçek donanım S.M.A.R.T. verilerini okur; CrystalDiskInfo eşikleri (`05`/`C5`/`C6 \u003e= 1`, SSD ömür `\u003c= %10` Dikkat / `%0` Kötü, NVMe Kritik Uyarı), renkli sağlık/sıcaklık kartları, Toplam Host Okuma/Yazma, Dönüş Hızı, `HEX`/`DEC` ham değer geçişi, CrystalDiskInfo rapor kopyalama, `CHKDSK`, SSD `TRIM` ve kurulum öncesi **Sağlık Kalkanı** sunar.",
+                     "**Çalışan Windows (`/Online`) Bakım \u0026 Seçmeli WUA Update:** `Kurulu Windows Düzenle` sekmesine çalışan Windows (`/Online`) modu, seçmeli **Windows Update Agent (WUA)** tarama/kurulumu, çalışan Windows için Microsoft Update Catalog / `.msu` (`wusa.exe`) / `.cab` uygulama, canlı Registry ince ayarları ve **Bu PC\u0027nin Sürücülerini Yedekle** (`pnputil`) eklendi.",
+                     "**Geri Bildirim (Feedback) Sekmesi:** Kişisel veriden ve parolalardan arındırılmış otomatik tanılama raporuyla doğrudan **GitHub Issues** açma, raporu kopyalama ve `.txt` olarak kaydetme.",
+                     "**GitHub Markdown Sürüm Notları \u0026 Canlı İndirme Hızı:** Update sekmesinde ve Hakkında ekranında doğrudan GitHub Releases\u0027ten çekilen `.md` (Markdown) sürüm notları, canlı `%` / `MB` / `MB/s` indirme göstergesi ve önbellekteki doğrulanmış Setup\u0027ı yeniden indirmeden kullanma.",
+                     "**Yenilenen NT 6.0 Arayüzü \u0026 HMZSTUDIOS Markalaması:** 2 sütunlu kart düzeniyle sıfırdan tasarlanan **Hakkında** sekmesi, **HMZSTUDIOS** logosu, `https://hmzstudios98.github.io` web sitesi bağlantısı, 9 sekmeli gruplu sol menü ve kalıcı **Koyu / Açık Tema** geçişi."
                  ],
-    "validation_pending":  [
-                               "Uygulama içi güncellemenin yayımlanmış GitHub Release\u0027ten Setup\u0027ı indirip checksum\u0027u doğrulaması ve kullanıcı onayı ile kurulumu başlatması uçtan uca doğrulanacak."
-                           ]
+    "removed":  [
+                    "**Düzenlenebilir Güncelleme API URL Alanı:** Update sekmesinde dışarıdan rastgele bir güncelleme sunucusu girilebilmesi güvenlik nedeniyle kaldırıldı; kaynak resmi `HMZSTUDIOS98/HMZtoHDD` GitHub API\u0027sine kilitlendi.",
+                    "**Kullanıcı-Yazılabilir `PATH` Dizinlerinden ISO Aracı Yükleme:** Hem uygulama hem Inno Setup tarafında rastgele kullanıcı `PATH` klasörlerinden `oscdimg.exe` / `xorriso` çalıştırma davranışı kaldırıldı.",
+                    "**Yinelenen Çekirdek Yardımcılar \u0026 Eski Sürüm Kalıntıları:** `runner.py` ve `disk_manager.py` içindeki çift kopya yardımcı fonksiyonlar, sabit `NT 5.0` / `Build 6485` metinleri ve sabit registry hive isimleri (`HMZ_SYS`, `HMZ_SW`, `HMZ_WTG_SYS`) kaldırıldı.",
+                    "**Düz Metin (Plain-Text) Sürüm Notları Kutusu:** Update sekmesindeki düz `QPlainTextEdit` kaldırılarak yerine Markdown destekli `QTextBrowser` getirildi."
+                ],
+    "fixes":  [
+                  "**`DISM Error 87` (Çalışan Windows Hatası):** `C:\\` (çalışan Windows) seçildiğinde `/Image:C:\\` yerine otomatik `/Online` (sürücülerde `pnputil`, Registry\u0027de canlı `HKLM`/`HKCU`) kullanılarak Error 87 tamamen giderildi.",
+                  "**Appx Silmede Çift İki Nokta (`W::\\`) Hatası:** `remove_provisioned_appx` içindeki `/Image:W::\\` yol hatası düzeltilerek hem Appx temizliği hem Windows 11 optimizasyonu çalışır hale getirildi.",
+                  "**Kurulumda Sürücü Aktarma Yol Hatası \u0026 Kısmi Hata Engeli:** `installer.py` içinde iki noktasız `\"W\"` harfinin yanlış klasöre çözülmesi düzeltildi; tek bir uyumsuz `.inf` dosyasının tüm sürücü enjeksiyonunu iptal etmesi hata toleranslı tek tek yükleme ile çözüldü.",
+                  "**Microsoft Update Catalog İndirme \u0026 Alan Adı Hataları:** `DownloadDialog.aspx` için `GET` yerine `POST` isteği kullanıldı ve resmi Microsoft CDN alan adları (`catalog.s.download.windowsupdate.com`, `dl.delivery.mp.microsoft.com`, `download.windowsupdate.com`) desteklendi.",
+                  "**ISO Düzenleyici Hataları:** Eksik `save_unattend_xml` import\u0027undan kaynaklanan `NameError` çökmesi, Kapsamlı Profil seçiminde alınan `PermissionError`, boşluklu çalışma klasörlerinde `oscdimg -bootdata` hatası ve çoklu sürüm ESD dışa aktarma davranışı düzeltildi.",
+                  "**Harfsiz EFI Bölümü, Anlık İptal \u0026 Paralel İşlem Koruması:** Mevcut bölüm kurulumunda harfsiz EFI bölümlerini algılayıp geçici harfle bağlama desteği eklendi; `runner.py` iptal işlemi watchdog thread ile anlık hale getirildi; sekmelerdeki `WorkerThread` çakışma riski giderildi."
+              ],
+    "security_fixes":  [
+                           "**PowerShell Komut Enjeksiyonu Kapatıldı (`iso_manager.py`, `media_writer.py`, `disk_health.py`):** Dosya yolları ve parametreler PowerShell komut string\u0027ine gömülmek yerine ortam değişkenleri (`$env:HMZ_*`) üzerinden güvenle aktarılıyor.",
+                           "**Güncellemede TOCTOU \u0026 Keyfi Depo Koruması (`updater.py`):** Setup indirmesi yalnızca `https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/download/` önekine kilitlendi ve yönetici yetkisiyle başlatılmadan hemen önce SHA-256 + `MZ` başlığı yeniden doğrulanıyor.",
+                           "**Catalog Yönlendirme (Redirect) \u0026 Zorunlu SHA-256 Doğrulaması (`catalog.py`):** HTTP yönlendirmeleri sonrası final alan adı güvenilir Microsoft CDN listesiyle doğrulanıyor, `http://` linkleri `https://`\u0027e yükseltiliyor ve SHA-256 özeti olmayan paketlerin sessizce uygulanması engelleniyor.",
+                           "**Inno Setup ADK Dijital İmza Doğrulaması \u0026 PATH Hijacking Engeli (`HMZtoHDD.iss`, `iso_manager.py`):** İndirilen `hmz-adksetup.exe` çalıştırılmadan önce Microsoft Authenticode dijital imzası (`CN=Microsoft Corporation`) doğrulanıyor; yalnızca yönetici korumalı sistem yollarındaki ISO araçlarına izin veriliyor.",
+                           "**DiskPart \u0026 Unattend Girdi Doğrulaması + Parola Temizliği (`disk_manager.py`, `unattend.py`):** Disk numarası, sürücü harfleri (`C:` engelli) ve bölüm etiketleri script enjeksiyonuna karşı doğrulanıyor; kullanıcı adı/bilgisayar adı/ürün anahtarı çekirdekte kontrol ediliyor ve ilk oturumda `Panther\\unattend.xml` parola kalıntısı otomatik temizleniyor.",
+                           "**Güvenli UAC Argüman Tırnaklama \u0026 Benzersiz Hive Adları (`privileges.py`, `offline_editor.py`):** UAC yeniden başlatmada `subprocess.list2cmdline` kullanılıyor; offline registry işlemleri `PID + UUID` bazlı benzersiz hive adları ile izole ediliyor."
+                       ],
+    "validation_pending":  {
+
+                           }
 }

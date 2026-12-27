@@ -24,6 +24,7 @@ class WorkerThread(QThread):
 
     log_line = Signal(str)
     progress = Signal(float)
+    status_text = Signal(str)
     finished_ok = Signal(object)
     failed = Signal(str)
 
@@ -76,7 +77,7 @@ class LogConsole(QWidget):
         self.text_edit = QPlainTextEdit()
         self.text_edit.setReadOnly(True)
         self.text_edit.setMaximumBlockCount(4000)
-        self.text_edit.setMinimumHeight(150)
+        self.text_edit.setMinimumHeight(140)
         layout.addWidget(self.text_edit)
 
         self.clear_btn.clicked.connect(self.text_edit.clear)
@@ -86,10 +87,14 @@ class LogConsole(QWidget):
     def append_log(self, line: str) -> None:
         self.text_edit.appendPlainText(line)
 
+    def get_recent_text(self, max_lines: int = 180) -> str:
+        lines = self.text_edit.toPlainText().splitlines()
+        return "\n".join(lines[-max_lines:])
+
     def set_progress(self, value: float, status: str | None = None) -> None:
         if self.progress_bar.maximum() == 0:
             self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(int(round(value)))
+        self.progress_bar.setValue(int(round(max(0.0, min(100.0, value)))))
         if status is not None:
             self.status_label.setText(status)
 

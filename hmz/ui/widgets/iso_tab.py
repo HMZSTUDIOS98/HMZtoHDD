@@ -290,6 +290,8 @@ class IsoTab(QWidget):
             self.out_iso_edit.setText(path)
 
     def _scan_iso(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            return
         text = self.iso_edit.text().strip()
         if not text:
             QMessageBox.warning(self, "ISO Gerekli", "Önce Windows ISO'su seçin.")
@@ -456,6 +458,8 @@ class IsoTab(QWidget):
         )
 
     def _build_iso(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            return
         if self._source_path is None or self._scan is None:
             QMessageBox.warning(self, "Önce Tara", "Önce ISO'yu tarayın.")
             return

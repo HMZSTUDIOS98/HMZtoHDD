@@ -10,4 +10,5 @@ pyinstaller `
   --add-data "assets;assets" `
   --add-data "EULA.txt;." `
   --add-data "LICENSE;." `
+  --add-data "CHANGELOG.md;." `
   main.py

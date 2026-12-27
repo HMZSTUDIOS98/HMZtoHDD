@@ -1,17 +1,12 @@
-"""Subprocess execution with real-time output streaming and cancellation."""
+"""Subprocess execution with real-time output streaming and instant cancellation."""
 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
-import tempfile
 import threading
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
-
-import psutil
 
 
 @dataclass
@@ -24,6 +19,32 @@ class CommandResult:
     cancelled: bool = False
 
 
+def _terminate_process_tree(proc: subprocess.Popen) -> None:
+    """Terminate a process (and on Windows its child tree) safely."""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=5,
+                check=False,
+            )
+    except Exception:
+        pass
+    try:
+        proc.terminate()
+        proc.wait(timeout=2)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def run_command(
     cmd: list[str] | str,
     *,
@@ -33,10 +54,12 @@ def run_command(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
 ) -> CommandResult:
-    """Run a command synchronously while streaming output lines to `on_output`."""
-    creationflags = 0
-    if os.name == "nt":
-        creationflags = subprocess.CREATE_NO_WINDOW
+    """Run a command synchronously while streaming output lines and honoring cancel_event promptly."""
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    proc_env: dict[str, str] | None = None
+    if env is not None:
+        proc_env = os.environ.copy()
+        proc_env.update(env)
 
     proc = subprocess.Popen(
         cmd,
@@ -45,58 +68,67 @@ def run_command(
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
         cwd=cwd,
-        env=env,
+        env=proc_env,
         creationflags=creationflags,
     )
 
     collected: list[str] = []
-    cancelled = False
+    cancelled_flag = [False]
+    done_event = threading.Event()
 
-    def _kill_proc() -> None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=3)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+    watchdog: threading.Thread | None = None
+    if cancel_event is not None:
+        def _watch_cancel() -> None:
+            while not done_event.is_set():
+                if cancel_event.is_set():
+                    cancelled_flag[0] = True
+                    _terminate_process_tree(proc)
+                    return
+                done_event.wait(0.15)
 
-    if proc.stdout is not None:
-        buf = bytearray()
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                cancelled = True
-                _kill_proc()
-                break
+        watchdog = threading.Thread(target=_watch_cancel, daemon=True)
+        watchdog.start()
 
-            chunk = proc.stdout.read(1)
-            if not chunk:
-                if buf:
-                    text = buf.decode("utf-8", errors="replace").strip()
-                    if text:
-                        collected.append(text)
-                        if on_output:
-                            on_output(text)
-                break
+    try:
+        if proc.stdout is not None:
+            buf = bytearray()
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled_flag[0] = True
+                    _terminate_process_tree(proc)
+                    break
 
-            if chunk in (b"\n", b"\r"):
-                if buf:
-                    text = buf.decode("utf-8", errors="replace").strip()
-                    buf.clear()
-                    if text:
-                        collected.append(text)
-                        if on_output:
-                            on_output(text)
-            else:
-                buf.extend(chunk)
+                chunk = proc.stdout.read(1)
+                if not chunk:
+                    if buf:
+                        text = buf.decode("utf-8", errors="replace").strip()
+                        if text:
+                            collected.append(text)
+                            if on_output:
+                                on_output(text)
+                    break
+
+                if chunk in (b"\n", b"\r"):
+                    if buf:
+                        text = buf.decode("utf-8", errors="replace").strip()
+                        buf.clear()
+                        if text:
+                            collected.append(text)
+                            if on_output:
+                                on_output(text)
+                else:
+                    buf.extend(chunk)
+    finally:
+        done_event.set()
+        if watchdog is not None:
+            watchdog.join(timeout=1.0)
 
     returncode = proc.wait()
     return CommandResult(
         returncode=returncode,
         stdout="\n".join(collected),
         stderr="",
-        cancelled=cancelled,
+        cancelled=cancelled_flag[0],
     )
 
 
@@ -105,8 +137,9 @@ def run_powershell(
     *,
     on_output: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    env: dict[str, str] | None = None,
 ) -> CommandResult:
-    """Execute a PowerShell script block with UTF-8 output encoding."""
+    """Execute a PowerShell script block with UTF-8 output encoding and optional extra env vars."""
     wrapped = (
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
         "$ErrorActionPreference = 'Stop'; "
@@ -124,44 +157,5 @@ def run_powershell(
         ],
         on_output=on_output,
         cancel_event=cancel_event,
+        env=env,
     )
-
-
-def check_free_space(path: str | Path, required_bytes: int, label: str = "Hedef konum") -> None:
-    """Ensure the drive containing `path` has at least `required_bytes` free space."""
-    if required_bytes <= 0:
-        return
-    target = Path(path).resolve()
-    probe = target
-    while not probe.exists() and probe.parent != probe:
-        probe = probe.parent
-    usage = psutil.disk_usage(str(probe))
-    if usage.free < required_bytes:
-        free_gb = usage.free / (1024**3)
-        req_gb = required_bytes / (1024**3)
-        raise RuntimeError(
-            f"{label} üzerinde yeterli boş disk alanı yok: "
-            f"gereken ~{req_gb:.1f} GB, mevcut {free_gb:.1f} GB ({probe})."
-        )
-
-
-def cleanup_stale_state() -> None:
-    """Unload orphaned HMZ registry hives and clean leftover temporary directories."""
-    if os.name == "nt":
-        for fixed_hive in ("HKLM\\HMZ_SYS", "HKLM\\HMZ_SW", "HKU\\HMZ_DEF"):
-            q = run_command(["reg", "query", fixed_hive])
-            if q.returncode == 0:
-                run_command(["reg", "unload", fixed_hive])
-
-        q_hklm = run_command(["reg", "query", "HKLM"])
-        if q_hklm.returncode == 0:
-            for line in q_hklm.stdout.splitlines():
-                key = line.strip()
-                if key.upper().startswith("HKLM\\HMZTOHDD_"):
-                    run_command(["reg", "unload", key])
-
-    temp_root = Path(tempfile.gettempdir())
-    for prefix in ("hmztohdd-", "hmz-repair-source-"):
-        for entry in temp_root.glob(f"{prefix}*"):
-            if entry.is_dir():
-                shutil.rmtree(entry, ignore_errors=True)

@@ -180,6 +180,8 @@ class RepairTab(QWidget):
         return False
 
     def _scan_target(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            return
         drive = self._target_drive()
         if drive == "":
             return
@@ -338,6 +340,8 @@ class RepairTab(QWidget):
         self._on_error(message)
 
     def _start_bcd_repair(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            return
         drive = self.drive_combo.currentText().strip()
         if not drive:
             QMessageBox.warning(

@@ -1,10 +1,10 @@
-; HMZtoHDD Custom Inno Setup 6/7 Script (NT 5.0 Build 7000 Alpha)
+﻿; HMZtoHDD Custom Inno Setup 6/7 Script (NT 6.0 Build 2763 Alpha)
 ; Derlemek icin: "D:\Inno Setup 7\ISCC.exe" installer\HMZtoHDD.iss
 
 #define MyAppName "HMZtoHDD"
-#define MyAppVersion "5.0.7000-alpha"
-#define MyAppNumericVersion "5.0.7000.0"
-#define MyAppPublisher "HMZtoHDD"
+#define MyAppVersion "6.0.2763-alpha"
+#define MyAppNumericVersion "6.0.2763.0"
+#define MyAppPublisher "HMZSTUDIOS"
 #define MyAppExeName "HMZtoHDD.exe"
 #define MyAppId "{8D4F6A2E-1B9C-4E7A-9F3D-219500002000}"
 #define SetupAssets "..\assets"
@@ -13,11 +13,14 @@
 AppId={{8D4F6A2E-1B9C-4E7A-9F3D-219500002000}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} NT 5.0 Build 7000 Alpha
+AppVerName={#MyAppName} NT 6.0 Build 2763 Alpha
 VersionInfoVersion={#MyAppNumericVersion}
 VersionInfoProductVersion={#MyAppNumericVersion}
 VersionInfoDescription={#MyAppName} Kurulum ve Bakım Sihirbazı
 AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://hmzstudios98.github.io
+AppSupportURL=https://github.com/HMZSTUDIOS98/HMZtoHDD/issues
+AppUpdatesURL=https://github.com/HMZSTUDIOS98/HMZtoHDD/releases
 ; New installs use the HMZtoHDD folder; existing installs keep their path by AppId.
 DefaultDirName={autopf}\HMZtoHDD
 UsePreviousAppDir=yes
@@ -28,8 +31,13 @@ OutputBaseFilename=HMZtoHDD-v{#MyAppVersion}-Setup
 ; Inno Setup compiles these source assets into the single Setup.exe.
 SetupIconFile={#SetupAssets}\logo.ico
 WizardImageFile={#SetupAssets}\setup_sidebar.bmp
-WizardSmallImageFile={#SetupAssets}\setup_small.bmp
-WizardStyle=modern dynamic
+WizardSmallImageFile={#SetupAssets}\setup_small.png
+WizardBackImageFile={#SetupAssets}\setup_bg.png
+WizardBackColor=#0B1224
+WizardBackImageOpacity=235
+WizardImageStretch=yes
+WizardStyle=modern dark hidebevels includetitlebar
+DisableWelcomePage=no
 UseSetupLdr=yes
 LicenseFile=..\EULA.txt
 InfoBeforeFile=..\CHANGELOG.md
@@ -48,13 +56,13 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-turkish.SetupWindowTitle=HMZtoHDD Kurulum ve Bakım Sihirbazı
-turkish.WelcomeLabel1=HMZtoHDD Kurulum ve Bakım Merkezine Hoş Geldiniz
-turkish.WelcomeLabel2=Bu sihirbaz, bilgisayarınıza HMZtoHDD uygulamasını kurar, mevcut kurulumu günceller, bozuk dosyaları onarır veya sistemden tamamen kaldırır.%n%nDevam etmeden önce açık olan disk veya imaj işlemlerini kapatmanız önerilir.
+turkish.SetupWindowTitle=HMZtoHDD NT 6.0 — Kurulum ve Bakım Sihirbazı
+turkish.WelcomeLabel1=HMZtoHDD NT 6.0 Kurulum ve Bakım Merkezine Hoş Geldiniz
+turkish.WelcomeLabel2=Bu sihirbaz, bilgisayarınıza HMZtoHDD (NT 6.0 • Build 2763 Alpha) uygulamasını kurar, mevcut kurulumu günceller, bozuk dosyaları onarır veya sistemden tamamen kaldırır.%n%nUSB/DVD tarzı kurulum, Rufus benzeri medya yazdırıcı, CrystalDiskInfo tarzı S.M.A.R.T. disk sağlığı ve çevrimiçi/çevrimdışı Windows bakımı tek pakette hazırdır.%n%nDevam etmeden önce açık olan disk veya imaj işlemlerini kapatmanız önerilir.
 turkish.ClickNext=Devam etmek için İleri'ye, sihirbazdan çıkmak için İptal'e tıklayın.
-turkish.FinishedHeadingLabel=HMZtoHDD Kurulumu Başarıyla Tamamlandı
-turkish.FinishedLabelNoIcons=HMZtoHDD sisteminize hazır hale getirildi.
-turkish.FinishedLabel=HMZtoHDD sisteminize kuruldu. Masaüstü veya Başlat Menüsü kısayolundan hemen başlatabilirsiniz.
+turkish.FinishedHeadingLabel=HMZtoHDD NT 6.0 Kurulumu Başarıyla Tamamlandı
+turkish.FinishedLabelNoIcons=HMZtoHDD NT 6.0 sisteminize hazır hale getirildi.
+turkish.FinishedLabel=HMZtoHDD NT 6.0 sisteminize kuruldu. Masaüstü veya Başlat Menüsü kısayolundan hemen başlatabilirsiniz.
 
 [Components]
 Name: "core"; Description: "HMZtoHDD Çekirdek Motoru ve PySide6 Arayüzü (Zorunlu)"; Types: full compact custom; Flags: fixed
@@ -65,6 +73,11 @@ Name: "adk"; Description: "Microsoft Windows ADK Deployment Tools (ISO oluşturu
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+; Embedded setup slideshow visuals extracted only to {tmp} during installation.
+Source: "{#SetupAssets}\setup_slide_1.bmp"; Flags: dontcopy
+Source: "{#SetupAssets}\setup_slide_2.bmp"; Flags: dontcopy
+Source: "{#SetupAssets}\setup_slide_3.bmp"; Flags: dontcopy
+Source: "{#SetupAssets}\setup_slide_4.bmp"; Flags: dontcopy
 ; ignoreversion deliberately rewrites the full application payload during both updates and repairs.
 Source: "..\dist\HMZtoHDD\*"; DestDir: "{app}"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -96,7 +109,12 @@ var
   RadioUninstall: TNewRadioButton;
   MaintInfoLbl: TNewStaticText;
   AdkProgressLbl: TNewStaticText;
+  StudioLinkLbl: TNewStaticText;
+  SlideHintLbl: TNewStaticText;
+  SlideImage: TBitmapImage;
 
+  CurrentSlideIdx: Integer;
+  LastAutoSlideIdx: Integer;
   ExistingFound: Boolean;
   AutoUpdateMode: Boolean;
   InstalledVer: String;
@@ -139,33 +157,13 @@ begin
 end;
 
 function ImageBuilderFound(): Boolean;
-var
-  PathValue, Candidate: String;
-  SeparatorPos: Integer;
 begin
+  { Only trust admin-protected Windows Kits installation paths (prevent PATH hijacking). }
   Result :=
     FileExists(ExpandConstant('{commonpf32}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe')) or
     FileExists(ExpandConstant('{commonpf32}\Windows Kits\11\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe')) or
     FileExists(ExpandConstant('{commonpf}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe')) or
     FileExists(ExpandConstant('{commonpf}\Windows Kits\11\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'));
-  if Result then Exit;
-
-  PathValue := GetEnv('PATH') + ';';
-  while PathValue <> '' do
-  begin
-    SeparatorPos := Pos(';', PathValue);
-    if SeparatorPos = 0 then Break;
-    Candidate := Copy(PathValue, 1, SeparatorPos - 1);
-    Delete(PathValue, 1, SeparatorPos);
-    Candidate := RemoveBackslashUnlessRoot(Candidate);
-    if (Candidate <> '') and
-       (FileExists(Candidate + '\oscdimg.exe') or FileExists(Candidate + '\xorriso.exe') or
-        FileExists(Candidate + '\mkisofs.exe')) then
-    begin
-      Result := True;
-      Exit;
-    end;
-  end;
 end;
 
 function FindAdkInInstalledPrograms(RootKey: Integer): Boolean;
@@ -210,8 +208,7 @@ end;
 
 function AdkDeploymentToolsFound(): Boolean;
 var
-  PathValue, Candidate, KitsRoot: String;
-  SeparatorPos: Integer;
+  Candidate, KitsRoot: String;
 begin
   AdkDeploymentToolsPath := '';
   KitsRoot := '';
@@ -262,22 +259,20 @@ begin
     Exit;
   end;
 
-  PathValue := GetEnv('PATH') + ';';
-  while PathValue <> '' do
-  begin
-    SeparatorPos := Pos(';', PathValue);
-    if SeparatorPos = 0 then Break;
-    Candidate := Copy(PathValue, 1, SeparatorPos - 1);
-    Delete(PathValue, 1, SeparatorPos);
-    Candidate := RemoveBackslashUnlessRoot(Candidate);
-    if (Candidate <> '') and FileExists(Candidate + '\oscdimg.exe') then
-    begin
-      AdkDeploymentToolsPath := Candidate + '\oscdimg.exe';
-      Result := True;
-      Exit;
-    end;
-  end;
   Result := False;
+end;
+
+function VerifyMicrosoftSignature(const PowerShellPath, FilePath: String): Boolean;
+var
+  ResultCode: Integer;
+  Params: String;
+begin
+  Result := False;
+  Params := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ' +
+    '"$sig = Get-AuthenticodeSignature -LiteralPath ''' + FilePath + '''; ' +
+    'if ($sig.Status -eq ''Valid'' -and $sig.SignerCertificate.Subject -like ''*CN=Microsoft Corporation*'') { exit 0 } else { exit 42 }"';
+  if Exec(PowerShellPath, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := (ResultCode = 0);
 end;
 
 function CheckPowerShellCapabilities(const PowerShellPath: String): Boolean;
@@ -326,15 +321,125 @@ begin
   end;
 end;
 
+procedure StudioLinkClick(Sender: TObject);
+var
+  ErrCode: Integer;
+begin
+  ShellExec('open', 'https://hmzstudios98.github.io', '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
+end;
+
+procedure ShowInstallSlide(Idx: Integer);
+var
+  SlidePath: String;
+begin
+  if (SlideImage = nil) or (Idx < 1) or (Idx > 4) then Exit;
+  if Idx = CurrentSlideIdx then Exit;
+  SlidePath := ExpandConstant('{tmp}\setup_slide_' + IntToStr(Idx) + '.bmp');
+  if FileExists(SlidePath) then
+  begin
+    SlideImage.Bitmap.LoadFromFile(SlidePath);
+    CurrentSlideIdx := Idx;
+    if SlideHintLbl <> nil then
+      SlideHintLbl.Caption := 'HMZtoHDD NT 6.0 Özellik Turu (' + IntToStr(Idx) + '/4 — değiştirmek için tıklayın):';
+  end;
+end;
+
+procedure SlideImageClick(Sender: TObject);
+var
+  NextIdx: Integer;
+begin
+  if CurrentSlideIdx < 1 then
+    NextIdx := 1
+  else
+    NextIdx := (CurrentSlideIdx mod 4) + 1;
+  ShowInstallSlide(NextIdx);
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+var
+  Percent: Integer;
+  TargetSlide: Integer;
+begin
+  if MaxProgress <= 0 then Exit;
+  Percent := (CurProgress * 100) div MaxProgress;
+  if Percent < 25 then
+    TargetSlide := 1
+  else if Percent < 50 then
+    TargetSlide := 2
+  else if Percent < 75 then
+    TargetSlide := 3
+  else
+    TargetSlide := 4;
+
+  if TargetSlide > LastAutoSlideIdx then
+  begin
+    LastAutoSlideIdx := TargetSlide;
+    ShowInstallSlide(TargetSlide);
+  end;
+end;
+
 procedure InitializeWizard();
 var
   IntroLbl: TNewStaticText;
   TopY: Integer;
+  SlideWidth, SlideHeight: Integer;
   HasPowerShell, HasDism, HasDiskpart, HasBcdboot, HasReg, HasRobocopy: Boolean;
   HasWindowsTools: Boolean;
 begin
   DetectExistingInstallation();
   AutoUpdateMode := ExpandConstant('{param:HMZUPDATE|0}') = '1';
+
+  // Extract embedded feature slides to {tmp} for the Installing page slideshow.
+  ExtractTemporaryFile('setup_slide_1.bmp');
+  ExtractTemporaryFile('setup_slide_2.bmp');
+  ExtractTemporaryFile('setup_slide_3.bmp');
+  ExtractTemporaryFile('setup_slide_4.bmp');
+
+  // Clickable HMZSTUDIOS brand footer link on the wizard button bar.
+  StudioLinkLbl := TNewStaticText.Create(WizardForm);
+  StudioLinkLbl.Parent := WizardForm;
+  StudioLinkLbl.Left := ScaleX(16);
+  StudioLinkLbl.Caption := 'HMZSTUDIOS • hmzstudios98.github.io';
+  StudioLinkLbl.Top := WizardForm.CancelButton.Top + ((WizardForm.CancelButton.Height - StudioLinkLbl.Height) div 2);
+  StudioLinkLbl.Font.Color := $00FFCD60;
+  StudioLinkLbl.Font.Style := [fsUnderline];
+  StudioLinkLbl.Cursor := crHand;
+  StudioLinkLbl.OnClick := @StudioLinkClick;
+  StudioLinkLbl.Anchors := [akLeft, akBottom];
+
+  // Feature slideshow card on the Installing page below the progress bar.
+  CurrentSlideIdx := 0;
+  LastAutoSlideIdx := 1;
+
+  SlideHintLbl := TNewStaticText.Create(WizardForm);
+  SlideHintLbl.Parent := WizardForm.InstallingPage;
+  SlideHintLbl.Left := 0;
+  SlideHintLbl.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(14);
+  SlideHintLbl.Width := WizardForm.InstallingPage.Width;
+  SlideHintLbl.Height := ScaleY(16);
+  SlideHintLbl.Caption := 'HMZtoHDD NT 6.0 Özellik Turu (1/4 — değiştirmek için tıklayın):';
+  SlideHintLbl.Anchors := [akLeft, akTop, akRight];
+
+  SlideImage := TBitmapImage.Create(WizardForm);
+  SlideImage.Parent := WizardForm.InstallingPage;
+  SlideImage.Top := SlideHintLbl.Top + SlideHintLbl.Height + ScaleY(6);
+  SlideWidth := WizardForm.InstallingPage.Width;
+  SlideHeight := (SlideWidth * 190) div 640;
+  if SlideImage.Top + SlideHeight > WizardForm.InstallingPage.Height - ScaleY(4) then
+  begin
+    SlideHeight := WizardForm.InstallingPage.Height - SlideImage.Top - ScaleY(4);
+    SlideWidth := (SlideHeight * 640) div 190;
+  end;
+  if SlideHeight < ScaleY(72) then
+    SlideHeight := ScaleY(72);
+  SlideImage.Left := (WizardForm.InstallingPage.Width - SlideWidth) div 2;
+  SlideImage.Width := SlideWidth;
+  SlideImage.Height := SlideHeight;
+  SlideImage.Stretch := True;
+  SlideImage.Cursor := crHand;
+  SlideImage.OnClick := @SlideImageClick;
+  SlideImage.Anchors := [akLeft, akTop, akRight];
+  ShowInstallSlide(1);
 
   // 1. Bakım / Mevcut Sürüm Sayfası (Sadece kuruluysa gösterilir)
   MaintPage := CreateCustomPage(
@@ -351,7 +456,7 @@ begin
   MaintInfoLbl.WordWrap := True;
   MaintInfoLbl.Caption :=
     'Algılanan Sürüm: ' + InstalledVer + #13#10 +
-    'Paket Sürümü:    NT 5.0 Build 6485 Alpha ({#MyAppVersion})' + #13#10 +
+    'Paket Sürümü:    NT 6.0 Build 2763 Alpha ({#MyAppVersion})' + #13#10 +
     'Kurulum Dizini:  ' + InstalledDir;
 
   TopY := ScaleY(62);
@@ -474,18 +579,18 @@ begin
   if (PageID = MaintPage.ID) and (not ExistingFound) then
     Result := True;
 
-  // App-triggered upgrades skip the maintenance-choice page: the updater already
+  // App-triggered upgrades skip Welcome and Maintenance pages: the updater already
   // verified that this package is newer and selected the existing installation.
-  if (PageID = MaintPage.ID) and AutoUpdateMode and ExistingFound and CanUpdate then
+  if AutoUpdateMode and ExistingFound and CanUpdate and
+     ((PageID = wpWelcome) or (PageID = MaintPage.ID)) then
     Result := True;
 
   if ExistingFound and (RadioUpdate.Checked or RadioRepair.Checked) then
   begin
-    // Once Update or Repair is selected, move straight to installation. Keep the
-    // ADK page only when its required Deployment Tools are missing, so Setup can
-    // visibly download/install them before copying the application payload.
-    if (PageID = wpWelcome) or
-       (PageID = wpLicense) or
+    // Keep wpWelcome visible for manual launches so the user sees the Welcome screen
+    // before choosing Update/Repair/Uninstall on MaintPage. Once Update or Repair is
+    // selected, move straight to installation (keeping PrereqPage only if ADK is missing).
+    if (PageID = wpLicense) or
        (PageID = wpInfoBefore) or
        (PageID = wpUserInfo) or
        (PageID = wpSelectDir) or
@@ -515,13 +620,19 @@ begin
       AdkProgressLbl := InstallQueueLbl;
       try
         AdkSetupPath := ExpandConstant('{tmp}\hmz-adksetup.exe');
-        if not FileExists(AdkSetupPath) then
+        if FileExists(AdkSetupPath) then
+          DeleteFile(AdkSetupPath);
+        InstallQueueLbl.Caption := 'Microsoft Windows ADK kurulum başlatıcısı indiriliyor. Bu işlem internet hızına bağlı olarak zaman alabilir.';
+        WizardForm.Update;
+        DownloadedBytes := DownloadTemporaryFile(
+          'https://go.microsoft.com/fwlink/?linkid=2289980',
+          'hmz-adksetup.exe', '', @AdkDownloadProgress);
+        if not VerifyMicrosoftSignature(WindowsSystemDir + '\WindowsPowerShell\v1.0\powershell.exe', AdkSetupPath) then
         begin
-          InstallQueueLbl.Caption := 'Microsoft Windows ADK kurulum başlatıcısı indiriliyor. Bu işlem internet hızına bağlı olarak zaman alabilir.';
-          WizardForm.Update;
-          DownloadedBytes := DownloadTemporaryFile(
-            'https://go.microsoft.com/fwlink/?linkid=2289980',
-            'hmz-adksetup.exe', '', @AdkDownloadProgress);
+          DeleteFile(AdkSetupPath);
+          MsgBox('Güvenlik engeli: İndirilen Windows ADK dosyasının Microsoft dijital imzası doğrulanamadı. Kurulum durduruldu.', mbError, MB_OK);
+          Result := False;
+          Exit;
         end;
         InstallQueueLbl.Caption := 'Microsoft Windows ADK kurulumu başlatılıyor. Açılan ADK penceresindeki adımları tamamlayın.';
         WizardForm.Update;

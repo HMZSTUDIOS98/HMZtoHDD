@@ -2,7 +2,16 @@
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot "releases") | Out-Null
-$setupAssets = @("logo.ico", "setup_sidebar.bmp", "setup_small.bmp")
+$setupAssets = @(
+    "logo.ico",
+    "setup_bg.png",
+    "setup_sidebar.bmp",
+    "setup_small.png",
+    "setup_slide_1.bmp",
+    "setup_slide_2.bmp",
+    "setup_slide_3.bmp",
+    "setup_slide_4.bmp"
+)
 foreach ($asset in $setupAssets) {
     $assetPath = Join-Path (Join-Path $projectRoot "assets") $asset
     if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) {
@@ -68,26 +77,31 @@ try {
     $releaseSection = $sectionMatch.Groups[1].Value
     $featureMatch = [regex]::Match(
         $releaseSection,
-        "(?ms)^### Bu sürümde neler var\?\s*\r?\n(.*?)(?=^### |\z)"
+        "(?ms)^### (?:Neler Eklendi\?|Bu sürümde neler var\?)\s*\r?\n(.*?)(?=^### |\z)"
     )
     if (-not $featureMatch.Success) {
-        throw "CHANGELOG.md içinde v$appVersion için 'Bu sürümde neler var?' bölümü bulunamadı."
+        throw "CHANGELOG.md içinde v$appVersion için 'Neler Eklendi?' veya 'Bu sürümde neler var?' bölümü bulunamadı."
     }
     $featureSection = $featureMatch.Groups[1].Value
-    $pendingMatch = [regex]::Match(
-        $releaseSection,
-        "(?ms)^### Yayın sonrası doğrulama\s*\r?\n(.*)$"
-    )
-    $features = @(
-        $featureSection -split "`r?`n" |
-        Where-Object { $_ -match '^\s*-\s+' } |
-        ForEach-Object { ($_ -replace '^\s*-\s+', '').Trim() }
-    )
-    $validationPending = @(
-        $pendingMatch.Groups[1].Value -split "`r?`n" |
-        Where-Object { $_ -match '^\s*-\s+' } |
-        ForEach-Object { ($_ -replace '^\s*-\s+', '').Trim() }
-    )
+    $removedMatch = [regex]::Match($releaseSection, "(?ms)^### Neler Kaldırıldı\?\s*\r?\n(.*?)(?=^### |\z)")
+    $fixedMatch = [regex]::Match($releaseSection, "(?ms)^### Neler Fixlendi\?\s*\r?\n(.*?)(?=^### |\z)")
+    $securityMatch = [regex]::Match($releaseSection, "(?ms)^### Güvenlik Açıkları Fixleri\s*\r?\n(.*?)(?=^### |\z)")
+    $pendingMatch = [regex]::Match($releaseSection, "(?ms)^### Yayın sonrası doğrulama\s*\r?\n(.*)$")
+
+    function Get-BulletItems([string]$text) {
+        if ([string]::IsNullOrWhiteSpace($text)) { return @() }
+        return @(
+            $text -split "`r?`n" |
+            Where-Object { $_ -match '^\s*-\s+' } |
+            ForEach-Object { ($_ -replace '^\s*-\s+', '').Trim() }
+        )
+    }
+
+    $features = Get-BulletItems $featureSection
+    $removed = Get-BulletItems $removedMatch.Groups[1].Value
+    $fixes = Get-BulletItems $fixedMatch.Groups[1].Value
+    $securityFixes = Get-BulletItems $securityMatch.Groups[1].Value
+    $validationPending = Get-BulletItems $pendingMatch.Groups[1].Value
     if ($features.Count -eq 0) {
         throw "v$appVersion için katalog özelliği bulunamadı; Release oluşturulmadı."
     }
@@ -109,8 +123,11 @@ try {
             sha256 = $setupHash
             size_bytes = (Get-Item -LiteralPath $setupPath).Length
         }
-        update_behavior = "GitHub Releases Setup asset is SHA-256 verified, then opened. Stable Inno AppId and UsePreviousAppDir retain an existing install path."
+        update_behavior = "GitHub Releases Setup asset is SHA-256 verified before download commit and re-verified before elevated launch. Stable Inno AppId and UsePreviousAppDir retain an existing install path."
         features = $features
+        removed = $removed
+        fixes = $fixes
+        security_fixes = $securityFixes
         validation_pending = $validationPending
     }
     $catalogJson = ConvertTo-Json -InputObject $catalog -Depth 6

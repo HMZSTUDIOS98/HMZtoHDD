@@ -1,4 +1,4 @@
-"""WinToHDD-style direct HDD/SSD installation tab."""
+"""Direct HDD/SSD Windows installation tab: Classic USB/DVD-like WinPE Setup AND Direct DISM mode."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hmz.core.disk_health import get_disk_health_by_number
 from hmz.core.disk_manager import DiskInfo, list_disks
 from hmz.core.installer import InstallOptions, install_windows
 from hmz.core.iso_manager import WimEdition, dismount_iso, find_install_image, get_wim_editions, mount_iso
@@ -30,7 +31,7 @@ from hmz.ui.widgets.log_console import LogConsole, WorkerThread
 
 
 class InstallTab(QWidget):
-    """Tab for installing Windows directly from ISO/WIM/ESD to an HDD/SSD."""
+    """Tab for deploying Windows to an HDD/SSD via Classic WinPE Setup or Direct DISM Apply-Image."""
 
     def __init__(self, console: LogConsole, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -44,12 +45,33 @@ class InstallTab(QWidget):
         root.setSpacing(12)
         root.addWidget(make_banner_label("banners/install_banner.png"))
 
+        mode_group = QGroupBox("0. Kurulum Yöntemi")
+        mode_form = QFormLayout(mode_group)
+        self.install_mode_combo = QComboBox()
+        self.install_mode_combo.addItem(
+            "Klasik Windows Setup (USB / DVD gibi WinPE önyükleme — Önerilen)",
+            "winpe_setup",
+        )
+        self.install_mode_combo.addItem(
+            "Hızlı Direkt Kurulum (DISM /Apply-Image + BCDBoot)",
+            "direct",
+        )
+        mode_form.addRow("Kurulum Modu:", self.install_mode_combo)
+        self.mode_desc_label = QLabel(
+            "Hedef diske gerçek USB/DVD gibi önyüklenebilir Windows Setup (boot.wim) bölümü hazırlar; "
+            "yeniden başlattığınızda klasik Windows Kurulum sihirbazı açılır ve kalan ayrılmamış alana kurulum yaparsınız."
+        )
+        self.mode_desc_label.setWordWrap(True)
+        self.mode_desc_label.setStyleSheet("color: #93c5fd;")
+        mode_form.addRow("", self.mode_desc_label)
+        root.addWidget(mode_group)
+
         src_group = QGroupBox("1. Windows Kaynağı (ISO / WIM / ESD)")
         src_form = QFormLayout(src_group)
 
         src_row = QHBoxLayout()
         self.source_edit = QLineEdit()
-        self.source_edit.setPlaceholderText("Windows .iso, install.wim veya install.esd seçin...")
+        self.source_edit.setPlaceholderText("Windows .iso (klasik/direkt) veya install.wim / install.esd seçin...")
         self.browse_btn = QPushButton("Gözat")
         self.inspect_btn = QPushButton("Sürümleri Oku")
         src_row.addWidget(self.source_edit, 1)
@@ -101,8 +123,8 @@ class InstallTab(QWidget):
         self.win_part_combo.setPlaceholderText("Örn: W")
         self.efi_part_combo = QComboBox()
         self.efi_part_combo.setEditable(True)
-        self.efi_part_combo.setPlaceholderText("Örn: S")
-        part_row.addWidget(QLabel("Windows Bölümü:"))
+        self.efi_part_combo.setPlaceholderText("Örn: S veya Harfsiz EFI")
+        part_row.addWidget(QLabel("Windows / Setup Bölümü:"))
         part_row.addWidget(self.win_part_combo, 1)
         part_row.addWidget(QLabel("EFI/Boot Bölümü:"))
         part_row.addWidget(self.efi_part_combo, 1)
@@ -116,34 +138,26 @@ class InstallTab(QWidget):
         opt_group = QGroupBox("3. Kurulum Seçenekleri")
         opt_layout = QVBoxLayout(opt_group)
         self.unattend_chk = QCheckBox(
-            "Katılımsız kurulum: ilk açılış ekranlarını atla (isteğe bağlı)"
+            "Katılımsız kurulum: ilk açılış ekranlarını atla / Win11 gereksinimlerini kaldır (autounattend.xml)"
         )
         self.unattend_chk.setChecked(False)
-        self.unattend_chk.setToolTip(
-            "Kapalıyken Windows ilk açılışta bölge, klavye ve hesap kurulum ekranlarını gösterir. "
-            "Açıkken autounattend.xml ile yerel kullanıcı/parola ayarlanır ve bu ekranlar atlanır."
-        )
         opt_layout.addWidget(self.unattend_chk)
         self.optimize_win11_chk = QCheckBox(
-            "Windows 11'i optimize et (isteğe bağlı uygulamalar + tanılama hizmetleri)"
-        )
-        self.optimize_win11_chk.setToolTip(
-            "Yalnızca seçilen Windows 11 imajına uygulanır: tanınan isteğe bağlı tüketici uygulamalarını kaldırır, "
-            "tanılama veri ilkesini ayarlar ve DiagTrack ile dmwappushservice hizmetlerini devre dışı bırakır."
+            "Windows 11'i optimize et (isteğe bağlı uygulamalar + tanılama hizmetleri — Direkt mod)"
         )
         self.optimize_win11_chk.setEnabled(False)
         opt_layout.addWidget(self.optimize_win11_chk)
         self.portable_os_chk = QCheckBox(
-            "Windows To Go: Taşınabilir USB SSD/HDD modu (PortableOperatingSystem=1)"
+            "Windows To Go: Taşınabilir USB SSD/HDD modu (PortableOperatingSystem=1 — Direkt mod)"
         )
         opt_layout.addWidget(self.portable_os_chk)
         self.export_drivers_chk = QCheckBox(
-            "Bu bilgisayardaki 3. parti sürücüleri yeni Windows'a aktar (pnputil)"
+            "Bu bilgisayardaki 3. parti sürücüleri yeni Windows'a aktar (pnputil / $WinPEDriver$)"
         )
         opt_layout.addWidget(self.export_drivers_chk)
         root.addWidget(opt_group)
 
-        account_group = QGroupBox("Windows hesabı ve kurulum ekranları")
+        account_group = QGroupBox("Windows hesabı ve katılımsız ayarlar")
         account_form = QFormLayout(account_group)
         self.username_edit = QLineEdit("Admin")
         self.password_edit = QLineEdit()
@@ -152,13 +166,14 @@ class InstallTab(QWidget):
         self.password_confirm_edit = QLineEdit()
         self.password_confirm_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.password_confirm_edit.setPlaceholderText("Parolayı tekrar girin")
+        self.bitlocker_chk = QCheckBox("Otomatik BitLocker cihaz şifrelemesini kapat")
         account_form.addRow("Kullanıcı adı:", self.username_edit)
         account_form.addRow("Parola:", self.password_edit)
         account_form.addRow("Parola doğrulama:", self.password_confirm_edit)
+        account_form.addRow("", self.bitlocker_chk)
         self.account_note = QLabel(
-            "Bu seçenek kapalıyken Windows ilk açılışta bölge, klavye ve hesap kurulum ekranlarını gösterir. "
-            "Katılımsız kurulum açıkken bu ekranlar atlanır ve yukarıdaki yerel yönetici hesabı oluşturulur. "
-            "Parola cevap dosyasında Base64 ile kodlanır; bu şifreleme değildir. Başka yerde kullanmadığın bir parola seç."
+            "Katılımsız kurulum açıkken ilk açılış ekranları atlanır, Win11 donanım/MSA gereksinimleri kaldırılır "
+            "ve yerel yönetici hesabı oluşturulur. İlk oturumda unattend.xml parola kalıntısı otomatik temizlenir."
         )
         self.account_note.setWordWrap(True)
         self.account_note.setStyleSheet("color: #94a3b8;")
@@ -178,6 +193,7 @@ class InstallTab(QWidget):
         root.addLayout(btn_row)
         root.addStretch(1)
 
+        self.install_mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         self.browse_btn.clicked.connect(self._browse_source)
         self.inspect_btn.clicked.connect(self._inspect_source)
         self.refresh_disks_btn.clicked.connect(self.refresh_disks)
@@ -186,11 +202,38 @@ class InstallTab(QWidget):
         self.install_btn.clicked.connect(self._start_install)
         self.cancel_btn.clicked.connect(self._cancel_install)
 
+        self._on_mode_changed()
+
+    def _is_busy(self) -> bool:
+        return self._worker is not None and self._worker.isRunning()
+
+    def _on_mode_changed(self) -> None:
+        is_direct = self.install_mode_combo.currentData() == "direct"
+        if is_direct:
+            self.mode_desc_label.setText(
+                "Hızlı Direkt Kurulum: Windows imajını DISM /Apply-Image ile doğrudan hedef diske açar ve BCDBoot yazar. "
+                "ISO, install.wim veya install.esd destekler."
+            )
+        else:
+            self.mode_desc_label.setText(
+                "Klasik Windows Setup (USB / DVD gibi): Hedef diske önyüklenebilir Windows Setup (boot.wim) bölümü "
+                "hazırlar. Yeniden başlattığınızda orijinal Windows Kurulum Sihirbazı açılır (tam .iso gerekir)."
+            )
+        self.split_widget.setVisible(is_direct and self.wipe_checkbox.isChecked())
+        self.portable_os_chk.setEnabled(is_direct)
+        if not is_direct:
+            self.portable_os_chk.setChecked(False)
+            self.optimize_win11_chk.setChecked(False)
+        self._update_install_options()
+
     def _on_wipe_toggled(self, checked: bool) -> None:
+        is_direct = self.install_mode_combo.currentData() == "direct"
         self.existing_part_widget.setVisible(not checked)
-        self.split_widget.setVisible(checked)
+        self.split_widget.setVisible(is_direct and checked)
 
     def refresh_disks(self) -> None:
+        if self._is_busy():
+            return
         self.refresh_disks_btn.setEnabled(False)
         self.console.set_progress(0, "Diskler taranıyor...")
 
@@ -219,19 +262,27 @@ class InstallTab(QWidget):
         for p in disk.partitions:
             if p.drive_letter:
                 letter = p.drive_letter.upper().rstrip(":")
-                desc = f"{letter}: ({p.label or 'Bölüm'}, {p.filesystem or '?'}, {p.size_gb} GB)"
-                self.win_part_combo.addItem(desc, letter)
-                self.efi_part_combo.addItem(desc, letter)
+                self.win_part_combo.addItem(p.display_label, ("letter", letter))
+                self.efi_part_combo.addItem(p.display_label, ("letter", letter))
+            elif p.is_efi:
+                # Surface letterless EFI partitions so users can target them cleanly!
+                self.efi_part_combo.addItem(p.display_label, ("part", p.partition_number))
 
     @staticmethod
-    def _extract_drive_letter(combo: QComboBox) -> str | None:
+    def _extract_part_choice(combo: QComboBox) -> tuple[str | None, int | None]:
         data = combo.currentData()
-        if isinstance(data, str) and data.strip():
-            return data.strip().upper().rstrip(":")
+        if isinstance(data, tuple) and len(data) == 2:
+            kind, val = data
+            if kind == "letter" and isinstance(val, str):
+                return val.strip().upper().rstrip(":"), None
+            if kind == "part" and isinstance(val, int):
+                return None, val
         text = combo.currentText().strip()
         if text:
-            return text.split(":")[0].strip().upper()[:1] or None
-        return None
+            letter = text.split(":")[0].strip().upper()[:1]
+            if letter.isalpha():
+                return letter, None
+        return None, None
 
     def _browse_source(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -245,6 +296,8 @@ class InstallTab(QWidget):
             self._inspect_source()
 
     def _inspect_source(self) -> None:
+        if self._is_busy():
+            return
         src_text = self.source_edit.text().strip()
         if not src_text:
             return
@@ -254,7 +307,7 @@ class InstallTab(QWidget):
             return
 
         self.inspect_btn.setEnabled(False)
-        self.console.set_progress(0, "Windows sürümleri okunuyor...")
+        self.console.set_busy("Windows sürümleri okunuyor...")
 
         def _scan() -> list[WimEdition]:
             if src.suffix.lower() == ".iso":
@@ -281,12 +334,14 @@ class InstallTab(QWidget):
         for ed in editions:
             self.edition_combo.addItem(ed.display_label)
         self._update_install_options()
-        self.console.set_progress(0, f"{len(editions)} Windows sürümü bulundu.")
+        self.console.set_progress(100, f"{len(editions)} Windows sürümü bulundu.")
 
     def _update_install_options(self, *_args) -> None:
+        is_direct = self.install_mode_combo.currentData() == "direct"
         index = self.edition_combo.currentIndex()
         is_windows_11 = (
-            0 <= index < len(self._editions)
+            is_direct
+            and 0 <= index < len(self._editions)
             and "windows 11" in self._editions[index].name.casefold()
         )
         if not is_windows_11:
@@ -294,11 +349,21 @@ class InstallTab(QWidget):
         self.optimize_win11_chk.setEnabled(is_windows_11)
 
     def _start_install(self) -> None:
+        if self._is_busy():
+            return
         src_text = self.source_edit.text().strip()
         if not src_text or not Path(src_text).exists():
             QMessageBox.warning(self, "Eksik Bilgi", "Lütfen geçerli bir ISO/WIM/ESD dosyası seçin.")
             return
-        if not self._editions or self.edition_combo.currentIndex() < 0:
+        mode = self.install_mode_combo.currentData()
+        if mode == "winpe_setup" and Path(src_text).suffix.lower() != ".iso":
+            QMessageBox.warning(
+                self,
+                "ISO Gerekli",
+                "USB/DVD tarzı klasik Windows Setup için tam Windows `.iso` dosyası seçin veya modu 'Hızlı Direkt Kurulum' yapın.",
+            )
+            return
+        if mode == "direct" and (not self._editions or self.edition_combo.currentIndex() < 0):
             QMessageBox.warning(self, "Eksik Bilgi", "Lütfen önce Windows sürümünü okuyup seçin.")
             return
         if not self._disks or self.disk_combo.currentIndex() < 0:
@@ -306,7 +371,11 @@ class InstallTab(QWidget):
             return
 
         disk = self._disks[self.disk_combo.currentIndex()]
-        edition = self._editions[self.edition_combo.currentIndex()]
+        edition = (
+            self._editions[self.edition_combo.currentIndex()]
+            if self._editions and 0 <= self.edition_combo.currentIndex() < len(self._editions)
+            else WimEdition(1, "Windows Setup", "", 0)
+        )
         wipe = self.wipe_checkbox.isChecked()
 
         username = self.username_edit.text().strip()
@@ -315,11 +384,8 @@ class InstallTab(QWidget):
             if not username or len(username) > 20 or any(char in username for char in '\\/:*?"<>|'):
                 QMessageBox.warning(
                     self, "Kullanıcı adı geçersiz",
-                    "Windows yerel kullanıcı adı boş olamaz, en fazla 20 karakter olabilir ve \\/:*?\"<>| karakterlerini içeremez.",
+                    "Windows yerel kullanıcı adı boş olamaz, en fazla 20 karakter olabilir ve yasaklı karakter içeremez.",
                 )
-                return
-            if not password:
-                QMessageBox.warning(self, "Parola gerekli", "Katılımsız kurulum için yerel hesabın parolasını girin.")
                 return
             if password != self.password_confirm_edit.text():
                 QMessageBox.warning(self, "Parolalar eşleşmiyor", "Parola ve doğrulama alanları aynı olmalı.")
@@ -333,52 +399,73 @@ class InstallTab(QWidget):
             )
             return
 
-        warn_msg = (
-            f"Hedef: {disk.display_label}\n"
-            f"Sürüm: {edition.name}\n\n"
-            + (
-                "DİKKAT: Seçilen disk tamamen SİLİNECEK ve yeniden bölümlendirilecektir!"
-                if wipe
-                else "Seçilen mevcut bölüme Windows kurulacaktır."
-            )
-            + "\nDevam etmek istiyor musunuz?"
-        )
-        if QMessageBox.question(self, "Kurulum Onayı", warn_msg) != QMessageBox.StandardButton.Yes:
-            return
-
         win_size_gb = self.win_size_spin.value()
-        if wipe and 0 < win_size_gb < 20:
+        if mode == "direct" and wipe and 0 < win_size_gb < 20:
             QMessageBox.warning(
                 self, "Geçersiz Boyut",
                 "Windows (C:) bölümü için özel boyut giriyorsanız en az 20 GB seçin veya tüm disk için 0 bırakın.",
             )
             return
 
+        # Pre-Flight SMART Health Shield
+        health = get_disk_health_by_number(disk.number)
+        health_lines = ""
+        if health is not None:
+            temp_txt = f" • {health.temperature_c} °C" if health.temperature_c is not None else ""
+            health_lines = f"\nS.M.A.R.T. Sağlık: {health.health_status}{temp_txt}"
+            if health.is_risky:
+                health_lines += "\n⚠ UYARI: Bu diskte S.M.A.R.T. arıza/dikkat uyarısı var! Önce 'Disk Sağlığı' sekmesinden inceleyin."
+
         boot_mode = "UEFI" if "UEFI" in self.boot_combo.currentText() else "LEGACY"
+        mode_text = "Klasik Windows Setup (USB/DVD gibi)" if mode == "winpe_setup" else "Hızlı Direkt Kurulum (DISM)"
+        warn_msg = (
+            f"Yöntem: {mode_text}\n"
+            f"Hedef: {disk.display_label}{health_lines}\n"
+            f"Önyükleme: {boot_mode} • Sürüm: {edition.name}\n\n"
+            + (
+                "DİKKAT: Seçilen disk tamamen SİLİNECEK ve yeniden bölümlendirilecektir!"
+                if wipe
+                else "Seçilen mevcut bölüme kurulum dosyaları yazılacaktır."
+            )
+            + "\nDevam etmek istiyor musunuz?"
+        )
+        if QMessageBox.question(self, "Kurulum Ön Kontrol & Onay", warn_msg) != QMessageBox.StandardButton.Yes:
+            return
+
+        win_letter, _ = self._extract_part_choice(self.win_part_combo)
+        efi_letter, efi_part_num = self._extract_part_choice(self.efi_part_combo)
+
         opts = InstallOptions(
             source_path=Path(src_text),
             edition_index=edition.index,
             target_disk=disk,
             boot_mode=boot_mode,
+            install_mode=mode,
             wipe_disk=wipe,
-            existing_windows_letter=self._extract_drive_letter(self.win_part_combo),
-            existing_efi_letter=self._extract_drive_letter(self.efi_part_combo),
+            existing_windows_letter=win_letter,
+            existing_efi_letter=efi_letter,
+            existing_efi_partition_number=efi_part_num,
             unattend=(
-                UnattendConfig(username=username, password=password)
+                UnattendConfig(
+                    username=username,
+                    password=password,
+                    disable_bitlocker=self.bitlocker_chk.isChecked(),
+                )
                 if self.unattend_chk.isChecked()
                 else None
             ),
             edition_name=edition.name,
             optimize_windows11=self.optimize_win11_chk.isChecked(),
-            windows_size_mb=(win_size_gb * 1024 if wipe and win_size_gb >= 20 else None),
-            create_winre=(wipe and self.winre_chk.isChecked()),
-            portable_os=self.portable_os_chk.isChecked(),
+            windows_size_mb=(win_size_gb * 1024 if mode == "direct" and wipe and win_size_gb >= 20 else None),
+            create_winre=(mode == "direct" and wipe and self.winre_chk.isChecked()),
+            portable_os=(mode == "direct" and self.portable_os_chk.isChecked()),
             export_host_drivers=self.export_drivers_chk.isChecked(),
         )
 
         self._cancel_event.clear()
         self.install_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
+        self.console.set_cancel_handler(self._cancel_event.set)
         self.console.set_progress(0, "Kurulum başlatılıyor...")
 
         def _run() -> None:
@@ -407,6 +494,7 @@ class InstallTab(QWidget):
         QMessageBox.information(self, "Başarılı", "Windows kurulumu başarıyla tamamlandı!")
 
     def _on_install_cleanup(self) -> None:
+        self.console.set_cancel_handler(None)
         self.install_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
         self.password_edit.clear()

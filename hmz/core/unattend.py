@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import base64
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+
+_INVALID_USER_CHARS = set('\\/:*?"<>|[];=,+@')
+_COMPUTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,14}$")
+_PRODUCT_KEY_RE = re.compile(r"^[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}$")
 
 
 @dataclass
@@ -20,6 +25,8 @@ class UnattendConfig:
     bypass_win11_checks: bool = True
     bypass_msa: bool = True
     skip_oobe: bool = True
+    disable_bitlocker: bool = False
+    cleanup_unattend: bool = True
     arch: str = "amd64"
     product_key: str = ""
     first_logon_commands: tuple[str, ...] | list[str] = ()
@@ -28,6 +35,25 @@ class UnattendConfig:
 _UNATTEND_NS = "urn:schemas-microsoft-com:unattend"
 _WCM_NS = "http://schemas.microsoft.com/WMIConfig/2002/State"
 _XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+
+
+def validate_unattend_config(cfg: UnattendConfig) -> None:
+    """Validate usernames, computer names, and product keys in core before XML generation."""
+    username = cfg.username.strip()
+    if username:
+        if len(username) > 20 or any(ch in _INVALID_USER_CHARS or ord(ch) < 32 for ch in username):
+            raise ValueError(
+                "Geçersiz Windows kullanıcı adı: en fazla 20 karakter olmalı ve yasaklı karakter içermemelidir."
+            )
+    pc_name = cfg.computer_name.strip()
+    if pc_name:
+        if not _COMPUTER_NAME_RE.fullmatch(pc_name) or pc_name.isdigit():
+            raise ValueError(
+                "Geçersiz bilgisayar adı: 1-15 karakter, harf/rakam/tire içermeli ve yalnızca rakamlardan oluşmamalıdır."
+            )
+    key = cfg.product_key.strip()
+    if key and not _PRODUCT_KEY_RE.fullmatch(key):
+        raise ValueError("Ürün anahtarı XXXXX-XXXXX-XXXXX-XXXXX-XXXXX biçiminde olmalıdır.")
 
 
 def _sub(parent: ET.Element, tag: str, text: str | None = None, **attrs: str) -> ET.Element:
@@ -62,6 +88,7 @@ def _add_sync_command(run_sync: ET.Element, order: int, path: str, desc: str) ->
 
 def generate_unattend_xml(cfg: UnattendConfig) -> str:
     """Build a complete `autounattend.xml` string from `UnattendConfig`."""
+    validate_unattend_config(cfg)
     root = ET.Element("unattend", xmlns=_UNATTEND_NS)
 
     pe = _sub(root, "settings", **{"pass": "windowsPE"})
@@ -78,7 +105,7 @@ def generate_unattend_xml(cfg: UnattendConfig) -> str:
     _sub(user_data, "AcceptEula", "true")
     if cfg.product_key.strip():
         pk = _sub(user_data, "ProductKey")
-        _sub(pk, "Key", cfg.product_key.strip())
+        _sub(pk, "Key", cfg.product_key.strip().upper())
         _sub(pk, "WillShowUI", "OnError")
     if cfg.bypass_win11_checks:
         run_sync = _sub(setup_pe, "RunSynchronous")
@@ -103,15 +130,22 @@ def generate_unattend_xml(cfg: UnattendConfig) -> str:
     if cfg.computer_name.strip():
         _sub(shell_spec, "ComputerName", cfg.computer_name.strip())
 
+    spec_cmds: list[tuple[str, str]] = []
     if cfg.bypass_msa:
-        dep_spec = _component(spec, "Microsoft-Windows-Deployment", cfg.arch)
-        run_sync_spec = _sub(dep_spec, "RunSynchronous")
-        _add_sync_command(
-            run_sync_spec,
-            1,
+        spec_cmds.append((
             "reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE /v BypassNRO /t REG_DWORD /d 1 /f",
             "Bypass Microsoft Account requirement",
-        )
+        ))
+    if cfg.disable_bitlocker:
+        spec_cmds.append((
+            "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\BitLocker /v PreventDeviceEncryption /t REG_DWORD /d 1 /f",
+            "Disable automatic BitLocker device encryption",
+        ))
+    if spec_cmds:
+        dep_spec = _component(spec, "Microsoft-Windows-Deployment", cfg.arch)
+        run_sync_spec = _sub(dep_spec, "RunSynchronous")
+        for idx, (cmd_path, desc) in enumerate(spec_cmds, start=1):
+            _add_sync_command(run_sync_spec, idx, cmd_path, desc)
 
     oobe = _sub(root, "settings", **{"pass": "oobeSystem"})
     intl_oobe = _component(oobe, "Microsoft-Windows-International-Core", cfg.arch)
@@ -145,6 +179,10 @@ def generate_unattend_xml(cfg: UnattendConfig) -> str:
             _sub(pwd, "PlainText", "true")
 
     commands = [cmd.strip() for cmd in cfg.first_logon_commands if cmd and cmd.strip()]
+    if cfg.cleanup_unattend and cfg.password:
+        commands.append(
+            r'cmd /c del /f /q "%SystemRoot%\Panther\unattend.xml" "%SystemRoot%\Panther\Unattend\unattend.xml" 2>nul'
+        )
     if commands:
         first_logon = _sub(shell_oobe, "FirstLogonCommands")
         for order, command in enumerate(commands, start=1):

@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets', 'assets'), ('EULA.txt', '.'), ('LICENSE', '.')],
+    datas=[('assets', 'assets'), ('EULA.txt', '.'), ('LICENSE', '.'), ('CHANGELOG.md', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
