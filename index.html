@@ -3,29 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#030608">
+  <meta name="theme-color" content="#050b0e">
   <title>HMZtoHDD</title>
   <meta name="description" content="HMZtoHDD: Windows kurulumu, ISO düzenleme, DISM/SFC onarımı ve çevrimdışı sistem özelleştirme aracı.">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="assets/hmztohdd-logo.png">
-<link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="nocturne.css">
+  <style>
+    html.intro-pending{background:#050b0e;overflow:hidden}
+    html.intro-pending body>*:not(.studio-intro):not(.product-intro){opacity:0!important;visibility:hidden!important;pointer-events:none!important}
+  </style>
+  <script>
+  (function(){
+    var d=document.documentElement;
+    var marker='hmz-intro:'+(d.dataset.studio||'HMZtoHDD');
+    var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];
+    if(!window.HTMLDialogElement||!HTMLDialogElement.prototype.showModal||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches))return;
+    if(nav&&nav.type==='back_forward')return;
+    if((!nav||nav.type!=='reload')&&window.name===marker)return;
+    d.classList.add('intro-pending');
+    setTimeout(function(){d.classList.remove('intro-pending');},6000);
+  })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="anniversary.css">
   <link rel="stylesheet" href="lobby.css">
-  <link rel="stylesheet" href="workflow-demo.css?v=2">
   <link rel="stylesheet" href="product-intro.css?v=3">
-  <link rel="stylesheet" href="github-releases.css?v=5">
-  <link rel="stylesheet" href="button-icons.css?v=1">
 </head>
 <body>
+  <a class="skip-link" href="#main">İçeriğe atla</a>
 
-<header class="site-header">
+  <header class="site-header">
     <div class="wrap top">
       <a class="brand" href="index.html">
+        <img class="brand-spawn" src="assets/forsaken-spawn.webp" alt="" width="24" height="24" aria-hidden="true">
         <img src="assets/hmztohdd-logo.webp" alt="HMZtoHDD" width="34" height="34">
         <span>HMZtoHDD</span>
       </a>
-      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="Menüyü aç veya kapat">☰</button>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="Menüyü aç">☰</button>
       <nav class="nav" id="main-nav" aria-label="HMZtoHDD gezinme">
         <a href="index.html" data-page="index.html">Ana Sayfa</a>
         <a href="features.html" data-page="features.html">Özellikler</a>
@@ -37,78 +51,106 @@
     </div>
   </header>
 
-  <main id="top">
+  <main id="main">
     <section class="wrap hero">
-      <div>
-        <div class="alpha-pill"><span data-release-version="HMZtoHDD">Son sürüm</span></div>
+      <div class="hero-copy">
+        <div class="alpha-pill">
+          <img class="spawn-pill-icon" src="assets/forsaken-spawn.webp" alt="" width="18" height="18" aria-hidden="true">
+          <span data-release-version="HMZtoHDD">Son sürüm</span>
+          <span class="alpha-pill-note">· Doğrudan Disk &amp; ISO</span>
+        </div>
         <h1>
           <span>Doğrudan disk</span><br>
-          <span>kurulumu ve ISO kontrolü.</span>
+          <span class="gradient-text">kurulumu ve ISO kontrolü.</span>
         </h1>
-        <p class="lead">HMZtoHDD; Windows imajlarını doğrudan HDD/SSD’ye uygulama, çevrimdışı sistem bakımı ve ISO özelleştirme işlemlerini tek araçta toplar.</p>
+        <p class="lead">HMZtoHDD; Windows imajlarını doğrudan HDD/SSD’ye uygulama, çevrimdışı sistem bakımı ve ISO özelleştirme işlemlerini tek araçta toplar. USB bellek aramaya son!</p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases/latest" data-release-download="HMZtoHDD">Alpha sürümünü indir ↗</a>
           <a class="btn" href="features.html">Özellikleri gör →</a>
           <a class="btn" href="releases.html">Sürüm notları →</a>
         </div>
+        <p class="hero-quip">// Sektör by sektör kontrol — kahve soğumadan imaj hazır.</p>
       </div>
 
-      <div class="panel-mock" id="panel-mock">
+      <section class="panel-mock" id="panel-mock" aria-label="HMZtoHDD İşlem Modülleri">
         <div class="panel-head">
           <span>HMZtoHDD · İşlem Modülleri</span>
-          <strong id="panel-status">Hazır</strong>
+          <strong class="panel-status-badge" id="panel-status">Yazıma Hazır</strong>
         </div>
-        <button type="button" class="task-row is-active" data-mod="apply">
-          <div>Doğrudan HDD/SSD İmaj Kurulumu</div>
-          <span>APPLY</span>
-        </button>
-        <button type="button" class="task-row" data-mod="repair">
-          <div>Çalışan / Çevrimdışı DISM &amp; SFC Onarımı</div>
-          <span>REPAIR</span>
-        </button>
-        <button type="button" class="task-row" data-mod="build">
-          <div>ISO Temizleme Profilleri &amp; Yeni ISO</div>
-          <span>BUILD</span>
-        </button>
-        <button type="button" class="task-row" data-mod="tweak">
-          <div>Windows 11 Optimizasyonu &amp; OEM Sürücü</div>
-          <span>TWEAK</span>
-        </button>
-        <button type="button" class="task-row" data-mod="storage">
-          <div>Disk Bölümleri</div>
-          <span>STORAGE</span>
-        </button>
-        <span class="module-cursor" aria-hidden="true" style="position:absolute;width:19px;height:25px;pointer-events:none"><svg width="19" height="25" viewBox="0 0 20 26"><path d="M2 1 L18 16 L11 16 L14 23 L10 25 L7 18 L2 23 Z" fill="#f5edff" stroke="#291c3d" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
-        <div class="panel-console" id="panel-console">&gt; APPLY: Windows imajı doğrudan hedef HDD/SSD bölümüne uygulanıyor...</div>
-        <button type="button" class="module-tour-toggle" hidden>Demoyu durdur</button>
-      </div>
+        <div class="task-list">
+          <button type="button" class="task-row is-active" data-mod="apply" aria-pressed="true">
+            <span class="task-row-title">Doğrudan HDD/SSD İmaj Kurulumu</span>
+            <span class="task-row-tag">APPLY</span>
+          </button>
+          <button type="button" class="task-row" data-mod="repair" aria-pressed="false">
+            <span class="task-row-title">Çalışan / Çevrimdışı DISM &amp; SFC Onarımı</span>
+            <span class="task-row-tag">REPAIR</span>
+          </button>
+          <button type="button" class="task-row" data-mod="build" aria-pressed="false">
+            <span class="task-row-title">ISO Temizleme Profilleri &amp; Yeni ISO</span>
+            <span class="task-row-tag">BUILD</span>
+          </button>
+          <button type="button" class="task-row" data-mod="tweak" aria-pressed="false">
+            <span class="task-row-title">Windows 11 Optimizasyonu &amp; OEM Sürücü</span>
+            <span class="task-row-tag">TWEAK</span>
+          </button>
+          <button type="button" class="task-row" data-mod="storage" aria-pressed="false">
+            <span class="task-row-title">Disk Bölümleri</span>
+            <span class="task-row-tag">STORAGE</span>
+          </button>
+        </div>
+        <div class="panel-console" id="panel-console" aria-live="polite">&gt; APPLY: install.wim doğrudan hedef HDD/SSD bölümüne uygulanıyor. USB belleğe "bugün dinlenebilirsin" mesajı iletildi.</div>
+        <p class="panel-hint">İpucu: Bir modül seçerek çalışma akışı özetini inceleyebilirsin.</p>
+      </section>
     </section>
 
-<section class="section section-alt">
+    <section class="section section-alt">
       <div class="wrap">
-        <div class="eyebrow">// ÖZET</div>
+        <div class="eyebrow">// ÖZET · USB BELLEKSİZ HAYAT</div>
         <h2>Tek araçta kurulum ve bakım</h2>
+        <p class="section-lead">Kurulum medyası hazırlama zahmetini azaltan, çalışan veya çevrimdışı Windows sistemlerini derli toplu yöneten üç temel adım.</p>
         <div class="grid-3">
           <article class="card">
+            <span class="card-badge">APPLY</span>
             <h3>Doğrudan Disk Kurulumu</h3>
-            <p>Windows imajını doğrudan hedef HDD/SSD bölümüne uygular.</p>
+            <p>Windows imajını doğrudan hedef HDD/SSD bölümüne uygular ve isteğe bağlı katılımsız ilk kurulum akışı sunar.</p>
+            <p class="card-note">// Rufus'a kısa bir izin günü.</p>
           </article>
           <article class="card">
+            <span class="card-badge">REPAIR</span>
             <h3>DISM &amp; SFC Onarımı</h3>
-            <p>Çalışan ve çevrimdışı Windows sistemleri için bakım ve onarım akışları.</p>
+            <p>Çalışan ve çevrimdışı Windows sistemleri için güncelleme akışları, bileşen deposu kontrolü ve sistem onarımı.</p>
+            <p class="card-note">// Siyah ekranı ikna etme sanatı.</p>
           </article>
           <article class="card">
+            <span class="card-badge">BUILD</span>
             <h3>ISO Temizleme &amp; Üretim</h3>
-            <p>Temizleme profilleri, değişiklik önizlemesi ve yeni ISO üretimi.</p>
+            <p>Temizleme profilleri, uygulanacak değişikliklerin önizlemesi ve özelleştirilmiş yeni ISO üretimi.</p>
+            <p class="card-note">// Gereksiz yüklere nazikçe veda.</p>
           </article>
         </div>
       </div>
     </section>
-  <section class="section"><div class="wrap"><h2>Son sürüm haberleri</h2><div data-release-feed="HMZtoHDD" data-limit="1" data-compact="true"><a href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases">GitHub Releases</a></div></div></section></main>
 
-  <footer class="wrap footer">
-    <div class="foot">
-      <span>© 2026 HMZtoHDD</span>
+    <section class="section">
+      <div class="wrap">
+        <div class="eyebrow">// GÜNCEL YAYIN AKIŞI</div>
+        <h2>Son sürüm haberleri</h2>
+        <p class="section-lead">GitHub Releases üzerinden otomatik çekilen en güncel HMZtoHDD sürümü.</p>
+        <div data-release-feed="HMZtoHDD" data-limit="1" data-compact="true">
+          <p>GitHub sürümleri yükleniyor…</p>
+          <a href="https://github.com/HMZSTUDIOS98/HMZtoHDD/releases">GitHub Releases ↗</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap foot">
+      <div class="foot-brand">
+        <span>© 2026 HMZtoHDD</span>
+        <span class="foot-note">// Disk bölümleriyle barışık kurulum aracı.</span>
+      </div>
       <div class="footlinks">
         <a href="features.html">Özellikler</a>
         <a href="releases.html">Sürümler</a>
@@ -118,13 +160,12 @@
     </div>
   </footer>
 
+  <a class="to-top" href="#main" aria-label="Yukarı dön">↑</a>
+
   <script src="app.js"></script>
-  <script src="workflow-demo.js?v=2"></script>
   <script src="anniversary.js"></script>
-  <script src="nocturne.js"></script>
   <script src="product-intro.js?v=4"></script>
   <script src="markdown.js?v=1"></script>
   <script src="github-releases.js?v=5"></script>
-  <script src="button-icons.js?v=1"></script>
 </body>
 </html>

@@ -1,70 +1,158 @@
 (() => {
-  // 2. Mobile Nav & Active Link
-  const btn = document.querySelector('.nav-toggle');
-  const nav = document.getElementById('main-nav');
-  if (btn && nav) {
-    const close = () => {
-      nav.classList.remove('open');
-      btn.setAttribute('aria-expanded', 'false');
-    };
-    btn.addEventListener('click', () => {
-      const open = nav.classList.toggle('open');
-      btn.setAttribute('aria-expanded', String(open));
-    });
-    nav.querySelectorAll('a').forEach((a) => a.addEventListener('click', close));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  'use strict';
 
-    const current = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
-    nav.querySelectorAll('a[data-page]').forEach((a) => {
-      if (a.dataset.page === current) a.classList.add('active');
+  // 1. Mobile & Tablet Navigation Drawer
+  const navToggle = document.querySelector('.nav-toggle');
+  const nav = document.getElementById('main-nav');
+
+  if (navToggle && nav) {
+    const closeNav = (restoreFocus = false) => {
+      if (!nav.classList.contains('open')) return;
+      nav.classList.remove('open');
+      navToggle.setAttribute('aria-expanded', 'false');
+      navToggle.setAttribute('aria-label', 'Menüyü aç');
+      if (restoreFocus) navToggle.focus();
+    };
+
+    const openNav = () => {
+      nav.classList.add('open');
+      navToggle.setAttribute('aria-expanded', 'true');
+      navToggle.setAttribute('aria-label', 'Menüyü kapat');
+    };
+
+    navToggle.addEventListener('click', () => {
+      if (nav.classList.contains('open')) closeNav(false);
+      else openNav();
+    });
+
+    nav.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => closeNav(false));
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && nav.classList.contains('open')) {
+        closeNav(true);
+      }
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!nav.classList.contains('open')) return;
+      if (nav.contains(e.target) || navToggle.contains(e.target)) return;
+      closeNav(false);
+    });
+
+    const desktopMedia = window.matchMedia('(min-width: 961px)');
+    const handleResize = (e) => {
+      if (e.matches) closeNav(false);
+    };
+    if (desktopMedia.addEventListener) desktopMedia.addEventListener('change', handleResize);
+    else desktopMedia.addListener(handleResize);
+
+    const currentPage = (window.location.pathname.split('/').pop() || 'index.html').toLowerCase();
+    nav.querySelectorAll('a[data-page]').forEach((link) => {
+      if (link.dataset.page.toLowerCase() === currentPage) {
+        link.classList.add('active');
+        link.setAttribute('aria-current', 'page');
+      }
     });
   }
 
-  // 3. Interactive Module Panel
+  // 2. Interactive Disk & Storage Workflow Showcase (Zero-Jank)
   const panel = document.getElementById('panel-mock');
   const consoleEl = document.getElementById('panel-console');
   const statusEl = document.getElementById('panel-status');
+
   if (panel && consoleEl && statusEl) {
-    const logs = {
-      apply: '> APPLY: Windows imajı doğrudan hedef HDD/SSD bölümüne uygulanıyor...',
-      repair: '> REPAIR: Çalışan & çevrimdışı DISM / SFC sistem onarım akışları hazır.',
-      build: '> BUILD: ISO temizleme profilleri ve yeni ISO üretimi etkin.',
-      tweak: '> TWEAK: Windows 11 optimizasyonları ve OEM sürücü seçimi hazır.',
-      storage: '> STORAGE: Hedef diskin bölüm bilgileri görüntüleniyor.',
+    const modules = {
+      apply: {
+        status: 'Yazıma Hazır',
+        log: '> APPLY: install.wim doğrudan hedef HDD/SSD bölümüne uygulanıyor. USB belleğe "bugün dinlenebilirsin" mesajı iletildi.'
+      },
+      repair: {
+        status: 'Tarama Etkin',
+        log: '> REPAIR: Çalışan & çevrimdışı DISM + SFC onarım akışları hizalandı. Sistem dosyaları sabırla kontrol ediliyor.'
+      },
+      build: {
+        status: 'ISO Profili',
+        log: '> BUILD: Gereksiz yükler temizleniyor, değişiklik önizlemesi hazır. Yeni ISO "diyet" modunda derleniyor.'
+      },
+      tweak: {
+        status: 'İnce Ayar',
+        log: '> TWEAK: Windows 11 optimizasyonları ve kullanıcının seçtiği OEM sürücüleri kontrollü biçimde sıraya alındı.'
+      },
+      storage: {
+        status: 'Bölümler Net',
+        log: '> STORAGE: Hedef disk bölümleri ve harf atamaları listelendi. Yanlış diski seçmemek için iki kez bakmayı unutma.'
+      }
     };
-    panel.querySelectorAll('.task-row[data-mod]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const mod = row.dataset.mod;
-        panel.querySelectorAll('.task-row').forEach((r) => r.classList.remove('is-active'));
-        row.classList.add('is-active');
-        consoleEl.textContent = logs[mod] || '';
-        statusEl.textContent = 'Hazır';
+
+    const rows = Array.from(panel.querySelectorAll('.task-row[data-mod]'));
+    const activateModule = (row) => {
+      const mod = modules[row.dataset.mod];
+      if (!mod) return;
+      rows.forEach((item) => {
+        const isCurrent = item === row;
+        item.classList.toggle('is-active', isCurrent);
+        item.setAttribute('aria-pressed', String(isCurrent));
       });
+      statusEl.textContent = mod.status;
+      consoleEl.textContent = mod.log;
+    };
+
+    rows.forEach((row) => {
+      row.addEventListener('click', () => activateModule(row));
     });
   }
 
-  // 4. Download Toast
+  // 3. Back-to-Top Visibility
+  const toTop = document.querySelector('.to-top');
+  if (toTop) {
+    const updateToTop = () => {
+      toTop.classList.toggle('is-visible', window.scrollY > 280);
+    };
+    window.addEventListener('scroll', updateToTop, { passive: true });
+    updateToTop();
+  }
+
+  // 4. Download Toast Feedback
   const toast = document.createElement('div');
   toast.className = 'dl-toast';
   toast.setAttribute('role', 'status');
   toast.setAttribute('aria-live', 'polite');
-  toast.innerHTML =
-    '<div class="dl-toast-top">' +
-      '<strong>Bol şans! HMZtoHDD indiriliyor</strong>' +
-      '<button type="button" class="dl-toast-close">Kapat</button>' +
-    '</div>' +
-    '<p>Kurulum veya disk işlemlerine başlamadan önce önemli verilerini yedeklemeyi unutma. Yolun açık olsun!</p>';
+
+  const topRow = document.createElement('div');
+  topRow.className = 'dl-toast-top';
+
+  const title = document.createElement('strong');
+  title.textContent = 'HMZtoHDD indiriliyor — USB belleğe selam!';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'dl-toast-close';
+  closeBtn.textContent = 'Kapat';
+
+  const body = document.createElement('p');
+  body.textContent = 'Disk bölümlerine dalmadan önce önemli verilerini yedeklemeyi unutma; format sonrası "o klasör neredeydi" demek yok.';
+
+  topRow.append(title, closeBtn);
+  toast.append(topRow, body);
   document.body.appendChild(toast);
 
-  let timer;
-  const hideToast = () => toast.classList.remove('show');
-  toast.querySelector('.dl-toast-close').addEventListener('click', hideToast);
+  let toastTimer = 0;
+  const hideToast = () => {
+    window.clearTimeout(toastTimer);
+    toast.classList.remove('show');
+  };
+
+  closeBtn.addEventListener('click', hideToast);
 
   document.addEventListener('click', (e) => {
-    const link = e.target.closest('a[href*="/releases/download/"], a.dl-pill');
+    const link = e.target.closest(
+      'a.dl-pill, a[data-release-download], a.release-quick-download, a[href*="/releases/download/"]'
+    );
     if (!link) return;
-    clearTimeout(timer);
+    window.clearTimeout(toastTimer);
     toast.classList.add('show');
-    timer = setTimeout(hideToast, 6500);
+    toastTimer = window.setTimeout(hideToast, 6500);
   });
 })();
