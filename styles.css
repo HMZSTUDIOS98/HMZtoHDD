@@ -174,7 +174,7 @@ a {
   height: 24px;
   object-fit: contain;
   flex: none;
-  animation: spawnSpin 9s linear infinite;
+  animation: spawnSpin 4.5s linear infinite;
 }
 
 .nav-toggle {
@@ -387,7 +387,7 @@ h3 {
   height: 18px;
   object-fit: contain;
   flex: none;
-  animation: spawnSpin 7s linear infinite;
+  animation: spawnSpin 3.5s linear infinite;
 }
 
 .alpha-pill-note {
