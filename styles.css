@@ -1,4 +1,4 @@
-/* HMZtoHDD — Clean Slate-Emerald Studio Design System */
+﻿/* HMZtoHDD — Clean Slate-Emerald Studio Design System */
 :root {
   --bg: #050b0e;
   --bg-elevated: #0a161b;
@@ -174,7 +174,7 @@ a {
   height: 24px;
   object-fit: contain;
   flex: none;
-  animation: spawnSpin 18s linear infinite;
+  animation: spawnSpin 9s linear infinite;
 }
 
 .nav-toggle {
@@ -387,7 +387,7 @@ h3 {
   height: 18px;
   object-fit: contain;
   flex: none;
-  animation: spawnSpin 14s linear infinite;
+  animation: spawnSpin 7s linear infinite;
 }
 
 .alpha-pill-note {
