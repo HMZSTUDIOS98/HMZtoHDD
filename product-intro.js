@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   'use strict';
 
   const root = document.documentElement;
@@ -57,7 +57,7 @@
   const dialog = document.createElement('dialog');
   dialog.className = 'product-intro pi-storage';
   dialog.setAttribute('aria-label', name + ' açılışı');
-  dialog.innerHTML = `<img class="pi-spawn" src="assets/forsaken-spawn.webp" alt="" aria-hidden="true">
+  dialog.innerHTML = `<img class="pi-spawn" src="assets/forsaken-spawn.webp?v=hd" alt="" aria-hidden="true">
     <div class="pi-stage">
       <div class="pi-brand-chip">
         <img src="assets/hmztohdd-logo.webp" alt="" width="28" height="28">
