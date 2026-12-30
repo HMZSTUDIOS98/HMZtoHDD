@@ -60,7 +60,7 @@
       const row = el('div', 'release-row');
       const summary = el('summary', 'release-summary-toggle');
       const logo = el('img', 'release-project-logo');
-      logo.src = 'assets/' + (project === 'PyVoyager' ? 'pyvoyager-logo.webp' : 'hmztohdd-logo.webp');
+      logo.src = '/HMZtoHDD/assets/' + (project === 'PyVoyager' ? 'pyvoyager-logo.webp' : 'hmztohdd-logo.webp');
       logo.alt = '';
       logo.width = 48;
       logo.height = 48;

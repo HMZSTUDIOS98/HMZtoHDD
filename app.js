@@ -48,12 +48,18 @@
     if (desktopMedia.addEventListener) desktopMedia.addEventListener('change', handleResize);
     else desktopMedia.addListener(handleResize);
 
-    const currentPage = (window.location.pathname.split('/').pop() || 'index.html').toLowerCase();
+    const normalizePath = (p) => {
+      let path = (p || '/').toLowerCase().replace(/index\.html$/, '');
+      if (!path.startsWith('/')) path = '/' + path;
+      if (!path.endsWith('/')) path += '/';
+      return path;
+    };
+    const currentPage = normalizePath(window.location.pathname);
     nav.querySelectorAll('a[data-page]').forEach((link) => {
-      if (link.dataset.page.toLowerCase() === currentPage) {
-        link.classList.add('active');
-        link.setAttribute('aria-current', 'page');
-      }
+      const isCurrent = normalizePath(link.dataset.page) === currentPage;
+      link.classList.toggle('active', isCurrent);
+      if (isCurrent) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     });
   }
 
